@@ -37,13 +37,25 @@ export function subscribeOverlay(baseUrl, onData) {
   };
 }
 
+const REQUEST_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function authCheck(baseUrl, creds) {
   const url = `${baseUrl.replace(/\/$/, '')}/overlay/auth-check`;
   const headers = {};
   if (creds?.user && creds?.pass) {
     headers['Authorization'] = 'Basic ' + btoa(`${creds.user}:${creds.pass}`);
   }
-  const res = await fetch(url, { method: 'GET', headers });
+  const res = await fetchWithTimeout(url, { method: 'GET', headers });
   if (res.status === 204) return true;
   if (res.status === 401 || res.status === 403) throw new Error('unauthorized');
   throw new Error('auth-check-failed');
@@ -55,7 +67,8 @@ export async function putOverlay(baseUrl, creds, payload) {
   if (creds?.user && creds?.pass) {
     headers['Authorization'] = 'Basic ' + btoa(`${creds.user}:${creds.pass}`);
   }
-  const res = await fetch(url, { method: 'PUT', headers, body: JSON.stringify(payload) });
+  const res = await fetchWithTimeout(url, { method: 'PUT', headers, body: JSON.stringify(payload) });
+  if (res.status === 401 || res.status === 403) throw new Error('unauthorized');
   if (!res.ok) throw new Error('Failed to update overlay');
   return res.json();
 }

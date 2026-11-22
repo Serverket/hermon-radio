@@ -1,6 +1,4 @@
-/* eslint-disable react/prop-types */
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import pkg from '../package.json';
 import { subscribeOverlay, putOverlay, authCheck } from './overlayClient';
 import CustomPlayer from './CustomPlayer';
@@ -15,7 +13,9 @@ import UpdateBanner from './components/UpdateBanner';
 import AdminBroadcastDock from './components/AdminBroadcastDock';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
+import ScriptureOverlayCard from './components/ScriptureOverlayCard';
 import { DEFAULT_OVERLAY } from './utils/overlayDefaults';
+import { isBibleOverlayText } from './utils/biblePassage';
 import { DEFAULT_POSTER_THEME, extractPosterTheme, applyPosterTheme } from './utils/posterTheme';
 import { getDailyVerse } from './utils/dailyVerse';
 import { copyTextSafe } from './utils/clipboard';
@@ -40,65 +40,6 @@ import Footer from './Footer';
 import moment from 'moment';
 import 'aos/dist/aos.css';
 import AOS from 'aos';
-
-const InfoTip = ({ text }) => {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-  const anchorRef = useRef(null);
-
-  const show = () => {
-    if (!anchorRef.current) return;
-    const r = anchorRef.current.getBoundingClientRect();
-    const vw = window.innerWidth || 400;
-    const edgePad = Math.min(142, vw / 2);
-    const safeLeft = Math.max(edgePad, Math.min(vw - edgePad, r.left + r.width / 2));
-    setPos({ top: r.bottom + 8, left: safeLeft });
-    setOpen(true);
-  };
-  const hide = () => setOpen(false);
-
-  useEffect(() => {
-    const onScrollOrResize = () => {
-      if (open) hide();
-    };
-    window.addEventListener('scroll', onScrollOrResize, true);
-    window.addEventListener('resize', onScrollOrResize, true);
-    return () => {
-      window.removeEventListener('scroll', onScrollOrResize, true);
-      window.removeEventListener('resize', onScrollOrResize, true);
-    };
-  }, [open]);
-
-  return (
-    <>
-      <span
-        ref={anchorRef}
-        className="inline-block relative ml-1.5 align-middle cursor-help"
-        aria-label={text}
-        tabIndex={0}
-        onMouseEnter={show}
-        onFocus={show}
-        onMouseLeave={hide}
-        onBlur={hide}
-      >
-        <span className="h-4 w-4 flex items-center justify-center rounded-full pill-gold-soft text-[10px] font-extrabold leading-none select-none focus:outline-none">
-          ?
-        </span>
-      </span>
-      {open &&
-        createPortal(
-          <div
-            role="tooltip"
-            className="fixed z-[9999] max-w-[min(260px,calc(100vw-24px))] whitespace-normal text-center rounded-xl bg-slate-900/95 text-white text-xs px-3 py-1.5 shadow-xl pointer-events-none border border-white/15 backdrop-blur-md"
-            style={{ top: `${pos.top}px`, left: `${pos.left}px`, transform: 'translateX(-50%)' }}
-          >
-            {text}
-          </div>,
-          document.body
-        )}
-    </>
-  );
-};
 
 const formatSlotRange = (time, duration) => {
   if (!time || !duration) return null;
@@ -218,6 +159,7 @@ function App() {
           ...DEFAULT_OVERLAY,
           type: parsed.type || DEFAULT_OVERLAY.type,
           url: parsed.url || DEFAULT_OVERLAY.url,
+          title: parsed.title || DEFAULT_OVERLAY.title,
           text: parsed.text || DEFAULT_OVERLAY.text,
           bgColor: parsed.bgColor || DEFAULT_OVERLAY.bgColor,
           textColor: parsed.textColor || DEFAULT_OVERLAY.textColor,
@@ -248,12 +190,13 @@ function App() {
   const [isTransmitting, setIsTransmitting] = useState(false);
   const [externalMode, setExternalMode] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(false);
-  const [toastMsg, setToastMsg] = useState('');
+  const [toast, setToast] = useState(null);
 
-  const showToast = (msg) => {
-    setToastMsg(msg);
+  const showToast = (message, type = 'success') => {
+    const next = { message, type };
+    setToast(next);
     setTimeout(() => {
-      setToastMsg((prev) => (prev === msg ? '' : prev));
+      setToast((prev) => (prev === next ? null : prev));
     }, 2400);
   };
 
@@ -366,6 +309,7 @@ function App() {
         JSON.stringify({
           type: overlay.type,
           url: overlay.url,
+          title: overlay.title,
           text: overlay.text,
           bgColor: overlay.bgColor,
           textColor: overlay.textColor,
@@ -376,7 +320,7 @@ function App() {
     } catch (error) {
       console.warn('Error saving overlay to localStorage:', error);
     }
-  }, [overlay.type, overlay.url, overlay.text, overlay.bgColor, overlay.textColor, overlay.position, overlay.fit]);
+  }, [overlay.type, overlay.url, overlay.title, overlay.text, overlay.bgColor, overlay.textColor, overlay.position, overlay.fit]);
 
   useEffect(() => {
     setOverlayAnim(false);
@@ -392,36 +336,49 @@ function App() {
         : '';
     if (String(trapValue || domTrap).trim() !== '') {
       setAdminAuthed(false);
-      showToast('Credenciales inválidas');
+      showToast('Credenciales inválidas', 'error');
       return;
     }
     if (!adminUserInput || !adminPassInput) {
-      showToast('Ingrese usuario y contraseña');
+      showToast('Ingrese usuario y contraseña', 'error');
       return;
     }
     if (!OVERLAY_BASE_URL) {
-      showToast('Configure VITE_OVERLAY_BASE_URL');
+      showToast('Configure VITE_OVERLAY_BASE_URL', 'error');
       return;
     }
     const creds = { user: adminUserInput.trim(), pass: adminPassInput };
     try {
       await authCheck(OVERLAY_BASE_URL, creds);
+      adminAuthedRef.current = true;
       setAdminCreds(creds);
       setAdminAuthed(true);
-    } catch {
+      setOverlay((prev) => ({
+        ...prev,
+        type: 'vdoninja',
+        ...(prev.type !== 'vdoninja' ? { url: '' } : {}),
+      }));
+    } catch (err) {
       setAdminAuthed(false);
-      showToast('Credenciales inválidas');
+      showToast(err.message === 'unauthorized' ? 'Credenciales inválidas' : 'No se pudo verificar la sesión. Comprueba la conexión.', 'error');
     }
   };
 
   const saveOverlay = async (payload) => {
+    if (!adminAuthed) {
+      showToast('Inicia sesión para transmitir', 'error');
+      return null;
+    }
     if (!OVERLAY_BASE_URL) {
-      showToast('Configure VITE_OVERLAY_BASE_URL');
-      return;
+      showToast('Configure VITE_OVERLAY_BASE_URL', 'error');
+      return null;
     }
 
     const cleanPayload = { ...payload };
-    if (cleanPayload.url) {
+    if (cleanPayload.type === 'text') {
+      // Prevent backend URL sniffing from reclassifying a text overlay as video.
+      cleanPayload.url = '';
+    } else if (cleanPayload.url) {
       if (cleanPayload.url.includes('vdo.ninja') || cleanPayload.url.includes('obs.ninja')) {
         cleanPayload.type = 'vdoninja';
       } else if (cleanPayload.url.includes('youtube.com') || cleanPayload.url.includes('youtu.be')) {
@@ -430,21 +387,49 @@ function App() {
     }
 
     try {
-      await putOverlay(OVERLAY_BASE_URL, { user: adminCreds.user, pass: adminCreds.pass }, cleanPayload);
+      const saved = await putOverlay(OVERLAY_BASE_URL, adminCreds, cleanPayload);
       showToast('Transmisión actualizada');
-    } catch {
-      showToast('Error al actualizar la transmisión');
+      return saved;
+    } catch (err) {
+      if (err.message === 'unauthorized') {
+        setAdminAuthed(false);
+        showToast('Vuelve a iniciar sesión para transmitir', 'error');
+      } else {
+        showToast('Error al actualizar la transmisión', 'error');
+      }
+      return null;
     }
   };
 
+  const publishBiblePassage = async (draft) => {
+    const saved = await saveOverlay({
+      ...overlay,
+      ...draft,
+      type: 'text',
+      visible: true,
+      url: '',
+      title: draft.title || 'bible',
+    });
+    if (!saved) return false;
+    setOverlay(saved);
+    setIsTransmitting(false);
+    return true;
+  };
+
+  const clearBibleOverlay = async () => {
+    const saved = await saveOverlay({ ...overlay, visible: false });
+    if (!saved) return false;
+    setOverlay(saved);
+    return true;
+  };
+
   const closeOverlayContent = async () => {
-    setOverlay((o) => ({ ...o, visible: false }));
-    if (!adminAuthed || !OVERLAY_BASE_URL) return;
-    try {
-      await saveOverlay({ ...overlay, visible: false });
-    } catch {
-      // Ignored cleanly; overlay already hidden locally
+    if (!adminAuthed || !OVERLAY_BASE_URL) {
+      setOverlay((o) => ({ ...o, visible: false }));
+      return;
     }
+    const saved = await saveOverlay({ ...overlay, visible: false });
+    if (saved) setOverlay(saved);
   };
 
   const youtubeEmbedUrl = (url) => {
@@ -503,9 +488,9 @@ function App() {
   };
 
   const toggleDonationInfo = () => setShowDonationInfo((prev) => !prev);
-  const toggleBibleCard = () => {
+  const openBible = () => {
     setBibleInitialSelection(null);
-    setShowBibleCard((prev) => !prev);
+    setShowBibleCard(true);
   };
   const openDailyVerseInBible = () => {
     setBibleInitialSelection(
@@ -519,7 +504,7 @@ function App() {
   const copyToClipboard = async (text) => {
     const label = text.includes('\n') || text.length > 48 ? 'Datos copiados al portapapeles' : `Copiado: ${text}`;
     const ok = await copyTextSafe(text);
-    showToast(ok ? label : 'No se pudo copiar automáticamente');
+    showToast(ok ? label : 'No se pudo copiar automáticamente', ok ? 'success' : 'error');
   };
 
   const hasInlineOverlay =
@@ -583,15 +568,16 @@ function App() {
         <UpdateBanner />
 
         {/* Non-blocking Toast Feedback Pill */}
-        {toastMsg && (
+        {toast && (
           <div
+            role={toast.type === 'error' ? 'alert' : 'status'}
             className="fixed left-1/2 -translate-x-1/2 z-[1100] glass-shell px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-white shadow-xl"
             style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 5rem)' }}
           >
-            <span className="text-emerald-600 dark:text-emerald-400">
-              <CheckIcon />
+            <span className={toast.type === 'error' ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}>
+              {toast.type === 'error' ? <CloseIcon className="w-4 h-4" /> : <CheckIcon className="w-4 h-4" />}
             </span>
-            <span>{toastMsg}</span>
+            <span>{toast.message}</span>
           </div>
         )}
 
@@ -657,7 +643,7 @@ function App() {
 
             <button
               type="button"
-              onClick={toggleBibleCard}
+              onClick={openBible}
               title="Biblia"
               data-aos="fade-down"
               data-aos-duration="950"
@@ -793,17 +779,13 @@ function App() {
                   )}
 
                   {overlay.type === 'text' && (
-                    <div
-                      className="px-4 py-4 w-full rounded-xl text-center shadow-sm"
-                      style={{ backgroundColor: overlay.bgColor }}
-                    >
-                      <div
-                        className="text-base sm:text-lg font-bold whitespace-pre-wrap break-words"
-                        style={{ color: overlay.textColor }}
-                      >
-                        {overlay.text}
-                      </div>
-                    </div>
+                    <ScriptureOverlayCard
+                      text={overlay.text}
+                      title={overlay.title}
+                      bgColor={overlay.bgColor}
+                      textColor={overlay.textColor}
+                      variant="inline"
+                    />
                   )}
                 </div>
               </div>
@@ -975,6 +957,20 @@ function App() {
           }}
           darkMode={darkToggle}
           initialSelection={bibleInitialSelection}
+          broadcast={adminAuthed ? {
+            bgColor: overlay.bgColor,
+            textColor: overlay.textColor,
+            position: overlay.position,
+            isLive: Boolean(overlay.visible && overlay.type === 'text' && overlay.text?.trim()),
+            isBibleStyle: isBibleOverlayText(overlay.text, overlay.title),
+            liveText: overlay.visible && overlay.type === 'text' ? overlay.text?.trim() || '' : '',
+            liveTitle: overlay.title || '',
+            liveBgColor: overlay.bgColor,
+            liveTextColor: overlay.textColor,
+            livePosition: overlay.position,
+            onPublish: publishBiblePassage,
+            onClear: clearBibleOverlay,
+          } : null}
         />
 
         {/* Repositionable Admin Broadcast Dock (Top / Bottom / Left / Right) */}
@@ -1006,7 +1002,7 @@ function App() {
           setCustomVdoLink={setCustomVdoLink}
           cameraWindow={cameraWindow}
           pkgVersion={pkg.version}
-          InfoTip={InfoTip}
+          onOpenBible={openBible}
         />
 
         {/* Discreet Floating Admin Lock Trigger (top-right, completely hidden until hover) */}
@@ -1116,19 +1112,15 @@ function App() {
                 )}
 
                 {overlay.type === 'text' && (
-                  <div className="flex justify-center items-center p-6 w-full h-full">
-                    <div className="max-w-4xl text-center text-white">
-                      <div
-                        className="inline-block rounded-2xl px-6 py-4 shadow-2xl"
-                        style={{ backgroundColor: overlay.bgColor }}
-                      >
-                        <div
-                          className="text-2xl font-bold whitespace-pre-wrap sm:text-4xl lg:text-6xl"
-                          style={{ color: overlay.textColor }}
-                        >
-                          {overlay.text}
-                        </div>
-                      </div>
+                  <div className="flex w-full h-full overflow-y-auto px-4 sm:px-6 py-16">
+                    <div className="m-auto min-w-0 w-full max-w-3xl text-center">
+                      <ScriptureOverlayCard
+                        text={overlay.text}
+                        title={overlay.title}
+                        bgColor={overlay.bgColor}
+                        textColor={overlay.textColor}
+                        variant="fullscreen"
+                      />
                     </div>
                   </div>
                 )}

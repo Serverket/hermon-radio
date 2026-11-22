@@ -55,7 +55,7 @@ This project is split into two deployables:
 
 - The admin panel prompts for username/password.
 - On submit, the frontend calls `GET /overlay/auth-check` with Basic Auth.
-- Only on a 204 response the panel unlocks. Otherwise, it shows “Credenciales inválidas”.
+- Only a 204 response unlocks the panel. Rejected credentials show a red × with “Credenciales inválidas”; a connection failure shows a separate verification error.
 - Saving changes calls `PUT /overlay` (Basic Auth).
 - All connected clients update in real time via `GET /overlay/stream` (SSE).
 
@@ -121,6 +121,12 @@ Frontend runs on http://localhost:5173
   - **Text**: Custom messages with live preview
   - **Colors** (Text mode): Background and text color pickers with HEX input
   - **Visibility**: Toggle overlay on/off
+
+### Publishing a Bible passage
+  - While signed in, open **Biblia** from the page, the daily verse, or the book icon in the broadcast dock. Minimizing the dock keeps you signed in; closing it signs you out.
+  - Choose a verse (or extend the passage with **+1 v.**) and tap **Publicar en pantalla**. The Bible opens a private draft with the passage and its RVR1960 reference.
+  - Edit the text, background and text colors, and **Integrado** or **Completa** display mode. **Cancelar** (or `Esc`) returns to the passage leaving the broadcast untouched. **Transmitir** replaces the current overlay for listeners and returns you to the same passage; while a text overlay is live, **Quitar** lets you hide it directly from the Bible.
+  - Listeners who are not signed in can still read, copy, and share passages; they do not see the publishing controls.
 
 ### Key Features:
   - **Auto-save**: All content and settings persist locally via localStorage

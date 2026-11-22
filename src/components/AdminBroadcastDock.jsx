@@ -8,7 +8,7 @@ import {
   YouTubeIcon,
   VideoCamIcon,
   InlineModeIcon,
-  FullscreenModeIcon,
+  BookIcon,
   TrashIcon,
   SendIcon,
   ExternalLinkIcon,
@@ -17,6 +17,7 @@ import {
   DockEdgeIcon,
 } from './Icons';
 import { DEFAULT_OVERLAY } from '../utils/overlayDefaults';
+import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 
 const DOCK_EDGE_KEY = 'hermon_admin_dock_edge';
 const VALID_EDGES = ['top', 'bottom', 'left', 'right'];
@@ -110,49 +111,6 @@ function getEdgeContainerLayout(edge) {
   return { isVert, baseClass, style };
 }
 
-const ColorField = ({ label, tip, value, placeholder, onChange, InfoTip }) => (
-  <div className="flex gap-2 items-center">
-    <label className="inline-flex items-center text-xs font-bold text-slate-600 dark:text-slate-300">
-      {label}
-      <InfoTip text={tip} />
-    </label>
-    <input
-      type="color"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-8 h-7 rounded-lg border border-white/60 cursor-pointer flex-shrink-0"
-    />
-    <input
-      type="text"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      className="glass-inner px-2.5 py-1 w-24 text-xs font-mono rounded-lg text-slate-800 dark:text-white"
-    />
-  </div>
-);
-
-const OverlayColorControls = ({ bgColor, textColor, onChangeBg, onChangeText, bgTip, textTip, InfoTip }) => (
-  <div className="flex flex-wrap gap-3 sm:gap-4">
-    <ColorField
-      label="Fondo"
-      tip={bgTip}
-      value={bgColor || '#1f2937'}
-      placeholder="#1f2937"
-      onChange={onChangeBg}
-      InfoTip={InfoTip}
-    />
-    <ColorField
-      label="Texto"
-      tip={textTip}
-      value={textColor || '#ffffff'}
-      placeholder="#ffffff"
-      onChange={onChangeText}
-      InfoTip={InfoTip}
-    />
-  </div>
-);
-
 const VisibleSwitch = ({ checked, onToggle }) => (
   <div className="flex items-center gap-2">
     <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Visible</span>
@@ -238,7 +196,7 @@ const AdminBroadcastDock = ({
   setCustomVdoLink,
   cameraWindow,
   pkgVersion,
-  InfoTip,
+  onOpenBible,
 }) => {
   const [edge, setEdge] = useState(readStoredEdge);
   const [dragState, setDragState] = useState('idle'); // 'idle' | 'pressing' | 'dragging' | 'snapping'
@@ -395,15 +353,26 @@ const AdminBroadcastDock = ({
   const isVertical = edge === 'left' || edge === 'right';
   const isVerticalRail = isVertical && adminMinimized;
   const { baseClass, style: containerPosStyle } = getEdgeContainerLayout(edge);
+  const updateFields = (fields) => setOverlay((o) => ({ ...o, ...fields }));
+  const renderBibleButton = (sizeClass) =>
+    adminAuthed && (
+      <button
+        type="button"
+        onClick={onOpenBible}
+        aria-label="Abrir Biblia"
+        title="Abrir Biblia"
+        className={`${sizeClass} rounded-xl glass-pill flex items-center justify-center text-slate-600 dark:text-slate-200 hover-accent-icon focus:outline-none focus:ring-2 focus:ring-amber-400`}
+      >
+        <BookIcon className="w-4 h-4" />
+      </button>
+    );
 
   const resetOverlay = async () => {
     const fresh = { ...DEFAULT_OVERLAY };
-    setOverlay(fresh);
-    try {
-      await saveOverlay(fresh);
+    const saved = await saveOverlay(fresh);
+    if (saved) {
+      setOverlay(saved);
       setIsTransmitting(false);
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -447,34 +416,7 @@ const AdminBroadcastDock = ({
 
         {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
 
-        <div
-          className={`glass-inner p-1 rounded-2xl ${
-            isVertical ? 'grid grid-cols-2 gap-1' : 'flex items-center gap-1'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setOverlay((o) => ({ ...o, position: 'inline' }))}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-              overlay.position === 'inline'
-                ? 'pill-gold-soft'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/30 dark:hover:bg-white/5'
-            }`}
-          >
-            <InlineModeIcon /> Integrado
-          </button>
-          <button
-            type="button"
-            onClick={() => setOverlay((o) => ({ ...o, position: 'fullscreen' }))}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-              overlay.position === 'fullscreen'
-                ? 'pill-gold-soft'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/30 dark:hover:bg-white/5'
-            }`}
-          >
-            <FullscreenModeIcon /> Completa
-          </button>
-        </div>
+        <OverlayPositionControls value={overlay.position} onChange={(position) => updateFields({ position })} isVertical={isVertical} />
 
         {overlay.type === 'image' && (
           <>
@@ -514,29 +456,7 @@ const AdminBroadcastDock = ({
       {/* Content Inputs */}
       <div className="space-y-3">
         {overlay.type === 'text' && (
-          <div className="space-y-3">
-            <div>
-              <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                Texto
-                <InfoTip text="Mensaje que se mostrará como sobreimpresión en vivo." />
-              </label>
-              <textarea
-                value={overlay.text}
-                onChange={(e) => setOverlay((o) => ({ ...o, text: e.target.value }))}
-                className="w-full min-h-[70px] px-3.5 py-2.5 glass-inner rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                placeholder="Escribe el anuncio..."
-              />
-            </div>
-            <OverlayColorControls
-              bgColor={overlay.bgColor}
-              textColor={overlay.textColor}
-              onChangeBg={(val) => setOverlay((o) => ({ ...o, bgColor: val }))}
-              onChangeText={(val) => setOverlay((o) => ({ ...o, textColor: val }))}
-              bgTip="Color de fondo del texto."
-              textTip="Color del texto."
-              InfoTip={InfoTip}
-            />
-          </div>
+          <OverlayTextFields value={overlay} onChange={updateFields} />
         )}
 
         {overlay.type === 'image' && (
@@ -581,13 +501,10 @@ const AdminBroadcastDock = ({
 
             <div className={!isVertical ? 'lg:col-span-2' : ''}>
               <OverlayColorControls
-                bgColor={overlay.bgColor}
-                textColor={overlay.textColor}
-                onChangeBg={(val) => setOverlay((o) => ({ ...o, bgColor: val }))}
-                onChangeText={(val) => setOverlay((o) => ({ ...o, textColor: val }))}
+                value={overlay}
+                onChange={updateFields}
                 bgTip="Color de fondo del texto sobre la imagen."
                 textTip="Color del texto sobre la imagen."
-                InfoTip={InfoTip}
               />
             </div>
           </div>
@@ -670,13 +587,10 @@ const AdminBroadcastDock = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          const newOverlay = { ...overlay, visible: false };
-                          setOverlay(newOverlay);
-                          try {
-                            await saveOverlay(newOverlay);
+                          const saved = await saveOverlay({ ...overlay, visible: false });
+                          if (saved) {
+                            setOverlay(saved);
                             setIsTransmitting(false);
-                          } catch (err) {
-                            console.error(err);
                           }
                         }}
                         className="px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold whitespace-nowrap"
@@ -689,13 +603,10 @@ const AdminBroadcastDock = ({
                         type="button"
                         onClick={async () => {
                           const liveViewUrl = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_VIEW;
-                          const newOverlay = { ...overlay, type: 'vdoninja', url: liveViewUrl, visible: true };
-                          setOverlay(newOverlay);
-                          try {
-                            await saveOverlay(newOverlay);
+                          const saved = await saveOverlay({ ...overlay, type: 'vdoninja', url: liveViewUrl, visible: true });
+                          if (saved) {
+                            setOverlay(saved);
                             setIsTransmitting(true);
-                          } catch (err) {
-                            console.error(err);
                           }
                         }}
                         className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold whitespace-nowrap"
@@ -714,13 +625,10 @@ const AdminBroadcastDock = ({
                           cameraWindow.current.close();
                           cameraWindow.current = null;
                         }
-                        const newOverlay = { ...overlay, visible: false };
-                        setOverlay(newOverlay);
-                        try {
-                          await saveOverlay(newOverlay);
+                        const saved = await saveOverlay({ ...overlay, visible: false });
+                        if (saved) {
+                          setOverlay(saved);
                           setIsTransmitting(false);
-                        } catch (err) {
-                          console.error(err);
                         }
                       }}
                       className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow flex-shrink-0"
@@ -833,13 +741,10 @@ const AdminBroadcastDock = ({
                     if (!finalUrl || finalUrl.trim() === '') {
                       finalUrl = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_VIEW;
                     }
-                    const newOverlay = { ...overlay, url: finalUrl };
-                    setOverlay(newOverlay);
-                    try {
-                      await saveOverlay(newOverlay);
-                      setIsTransmitting(newOverlay.visible);
-                    } catch (err) {
-                      console.error(err);
+                    const saved = await saveOverlay({ ...overlay, url: finalUrl });
+                    if (saved) {
+                      setOverlay(saved);
+                      setIsTransmitting(Boolean(saved.visible));
                     }
                   }}
                   className="btn-opal-gold px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5"
@@ -868,7 +773,10 @@ const AdminBroadcastDock = ({
             </button>
             <button
               type="button"
-              onClick={() => saveOverlay(overlay)}
+              onClick={async () => {
+                const saved = await saveOverlay(overlay);
+                if (saved) setOverlay(saved);
+              }}
               className="btn-opal-gold px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5"
             >
               <SendIcon /> Transmitir
@@ -999,6 +907,7 @@ const AdminBroadcastDock = ({
                 })}
 
               {adminAuthed && <div className="w-6 h-px bg-slate-200/80 dark:bg-white/10" />}
+              {renderBibleButton('w-9 h-9')}
 
               <button
                 type="button"
@@ -1083,6 +992,7 @@ const AdminBroadcastDock = ({
                     isVertical ? 'order-2' : 'order-2 sm:order-3'
                   }`}
                 >
+                  {renderBibleButton('w-8 h-8')}
                   <button
                     type="button"
                     onClick={() => setAdminMinimized(!adminMinimized)}

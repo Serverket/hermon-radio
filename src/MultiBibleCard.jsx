@@ -12,65 +12,39 @@ import {
   CheckIcon,
   WhatsAppIcon,
   TelegramIcon,
+  SendIcon,
 } from './components/Icons';
+import BiblePassageEditor from './components/BiblePassageEditor';
+import LiveVerseClearControl from './components/LiveVerseClearControl';
 import { copyTextSafe } from './utils/clipboard';
-
-const RADIO_SHARE_URL = 'https://www.radiohermonfm.com';
-const MAX_PASSAGE_VERSES = 5;
-
-function buildPassageShareData({ bookMeta, chapter, startVerse, requestedCount, chapterVerses, fallbackText }) {
-  const bookLabel = bookMeta?.shortTitle || '';
-  const verses = Array.isArray(chapterVerses) ? chapterVerses : [];
-  const available =
-    verses.length > 0 && startVerse <= verses.length ? Math.max(1, verses.length - startVerse + 1) : 1;
-  const maxCount = Math.min(MAX_PASSAGE_VERSES, available);
-  const count = Math.min(Math.max(1, requestedCount), maxCount);
-  const endVerse = startVerse + count - 1;
-  const refLabel = count > 1 ? `${bookLabel} ${chapter}:${startVerse}-${endVerse}` : `${bookLabel} ${chapter}:${startVerse}`;
-
-  const slice = count > 1 && verses.length >= endVerse ? verses.slice(startVerse - 1, endVerse) : [fallbackText];
-  const displayItems = slice.map((text, idx) => ({
-    verseNumber: startVerse + idx,
-    text,
-  }));
-
-  const plainQuote =
-    count > 1 ? `"${displayItems.map((v) => `${v.verseNumber}. ${v.text}`).join(' ')}"` : `"${slice[0]}"`;
-  const shareBody = `${refLabel} (RVR1960)\n${plainQuote}\n\n— Radio Hermón 95.3 FM`;
-  const shareMessage = `${shareBody}\n${RADIO_SHARE_URL}`;
-
-  return {
-    refLabel,
-    count,
-    maxCount,
-    displayItems,
-    shareBody,
-    shareMessage,
-    whatsappUrl: `https://wa.me/?text=${encodeURIComponent(shareMessage)}`,
-    telegramUrl: `https://t.me/share/url?url=${encodeURIComponent(RADIO_SHARE_URL)}&text=${encodeURIComponent(shareBody)}`,
-  };
-}
+import { buildBiblePassage, RADIO_SHARE_URL } from './utils/biblePassage';
 
 /**
  * MultiBibleCard Component
  * Displays a Bible card with navigation for books, chapters, and verses
  * Uses local JSON files for offline Bible access (Reina Valera 1960)
  */
-function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null }) {
+function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null, broadcast, onBusyChange }) {
   const [selectedBook, setSelectedBook] = useState('');
   const [selectedChapter, setSelectedChapter] = useState(1);
   const [selectedVerse, setSelectedVerse] = useState(1);
-  const [bookData, setBookData] = useState(null);
+  const [loadedBook, setLoadedBook] = useState(null);
+  const bookData = loadedBook?.key === selectedBook ? loadedBook.chapters : null;
+  const currentChapterVerses = bookData?.[selectedChapter - 1];
+  const currentVerseText = currentChapterVerses?.[selectedVerse - 1];
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [currentVerseText, setCurrentVerseText] = useState('');
   const [maxChapter, setMaxChapter] = useState(1);
   const [maxVerse, setMaxVerse] = useState(1);
   const [verseCount, setVerseCount] = useState(1);
   const [copiedVerse, setCopiedVerse] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
+  const [editingBroadcast, setEditingBroadcast] = useState(false);
+  const [clearingBroadcast, setClearingBroadcast] = useState(false);
+  const canBroadcast = Boolean(broadcast);
 
   const verseTextRef = useRef(null);
+  const postButtonRef = useRef(null);
   const pendingChapter = useRef(null);
   const pendingVerse = useRef(null);
   const copyTimerRef = useRef(null);
@@ -110,7 +84,7 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
           pendingChapter.current = null;
           pendingVerse.current = null;
 
-          setBookData(loadedChapters);
+          setLoadedBook({ key: selectedBook, chapters: loadedChapters });
           setMaxChapter(totalChapters);
           setMaxVerse(Math.max(chapterVerses.length, 1));
           setSelectedChapter(targetChapter);
@@ -145,7 +119,6 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
       } else {
         setMaxVerse(1);
         setSelectedVerse(1);
-        setCurrentVerseText('No hay versos disponibles para este capítulo.');
       }
     } catch (err) {
       console.error('Error updating max verse:', err);
@@ -154,23 +127,8 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
   }, [bookData, selectedChapter]);
 
   useEffect(() => {
-    if (!bookData || !selectedChapter || !selectedVerse) {
-      setCurrentVerseText('');
-      return;
-    }
-
-    try {
-      const verses = bookData[selectedChapter - 1];
-      if (verses && selectedVerse <= verses.length) {
-        setCurrentVerseText(verses[selectedVerse - 1]);
-      } else {
-        setCurrentVerseText('Verso no disponible.');
-      }
-    } catch (err) {
-      console.error('Error getting verse text:', err);
-      setCurrentVerseText('Error al cargar el texto del versículo.');
-    }
-  }, [bookData, selectedChapter, selectedVerse]);
+    if (!canBroadcast) setEditingBroadcast(false);
+  }, [canBroadcast]);
 
   useEffect(() => {
     setVerseCount(1);
@@ -282,19 +240,14 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
   if (!isVisible) return null;
 
   const selectedBookMeta = bibleIndex.find((b) => b.key === selectedBook);
-  const currentChapterVerses =
-    bookData && selectedChapter > 0 && Array.isArray(bookData[selectedChapter - 1])
-      ? bookData[selectedChapter - 1]
-      : null;
-  const hasShareableVerse = Boolean(selectedBook && selectedBookMeta && currentVerseText && !loading && !error);
+  const hasShareableVerse = Boolean(selectedBookMeta && currentVerseText?.trim() && !loading && !error);
   const passage = hasShareableVerse
-    ? buildPassageShareData({
+    ? buildBiblePassage({
         bookMeta: selectedBookMeta,
         chapter: selectedChapter,
         startVerse: selectedVerse,
         requestedCount: verseCount,
         chapterVerses: currentChapterVerses,
-        fallbackText: currentVerseText,
       })
     : null;
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -327,6 +280,30 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
       }
     }
   };
+
+  const handleClearBroadcast = async () => {
+    if (!broadcast?.onClear || clearingBroadcast) return;
+    setClearingBroadcast(true);
+    try {
+      await broadcast.onClear();
+    } finally {
+      setClearingBroadcast(false);
+    }
+  };
+
+  if (editingBroadcast && broadcast && passage) {
+    return (
+      <BiblePassageEditor
+        passage={passage}
+        broadcast={broadcast}
+        onBusyChange={onBusyChange}
+        onBack={() => {
+          setEditingBroadcast(false);
+          requestAnimationFrame(() => postButtonRef.current?.focus());
+        }}
+      />
+    );
+  }
 
   return (
     <div className={`flex flex-col h-full text-left ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}>
@@ -452,6 +429,26 @@ function MultiBibleCard({ isVisible, darkMode, onClose, initialSelection = null 
 
             {/* Mobile-First Share Action Bar (Thumb-Reachable Bottom of Verse Card) */}
             <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 space-y-2">
+              {canBroadcast && (
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <button
+                    type="button"
+                    ref={postButtonRef}
+                    onClick={() => setEditingBroadcast(true)}
+                    className="btn-opal-gold flex-1 min-h-[42px] px-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <SendIcon /> Publicar en pantalla
+                  </button>
+                  {broadcast.isLive && broadcast.onClear && (
+                    <LiveVerseClearControl
+                      broadcast={broadcast}
+                      clearing={clearingBroadcast}
+                      onClear={handleClearBroadcast}
+                      darkMode={darkMode}
+                    />
+                  )}
+                </div>
+              )}
               <div
                 className={`grid gap-2 ${
                   canNativeShare ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'

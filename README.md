@@ -1,7 +1,7 @@
 <div id="header" align="center">  
 <img src="./public/cover.png" alt="Cover" title="Radio Hermón 95.3 FM">  
 
-# Hermon Radio &middot; ![Release Status](https://img.shields.io/badge/release-v3.0.0-d97706.svg) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)  
+# Hermon Radio &middot; ![Release Status](https://img.shields.io/badge/release-v3.1.0-d97706.svg) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)  
 Church Radio PWA with advanced streaming overlays, crafted with Vite and Tailwind CSS.  
 </div>  
 
@@ -42,6 +42,7 @@ bun run dev:bun
 - 🧭 **Display Modes**: Inline (integrated in card) or Fullscreen with intuitive icon buttons.
 - 📐 **Image Fitting**: Contain (show full image) or Cover (fill area) with visual icon indicators.
 - 🎨 **Text Styling**: Background and text color pickers with live preview.
+- 📖 **Bible to screen**: Signed-in operators can edit and preview a verse or selected range inside the Bible, then broadcast it inline or fullscreen without losing their place.
 - 📱 **Responsive Layout**: Optimized mobile interface with side-by-side controls to save space.
 - 💾 **Data Persistence**: localStorage automatically saves all content and settings across sessions.
 - 🔒 **Authentication**: Secure admin access with backend credential validation.

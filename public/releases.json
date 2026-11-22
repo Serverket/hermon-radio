@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.0.0",
-    "note": "Golden Silk PWA redesign, enhanced Bible with daily verse, Suiche 7B QR payments, and program ad showcase"
+    "version": "3.1.0",
+    "note": "Bible overlay publishing and live verse controls to admin dock"
   },
   "history": [
+    {
+      "version": "3.0.0",
+      "note": "Golden Silk PWA redesign, enhanced Bible with daily verse, Suiche 7B QR payments, and program ad showcase"
+    },
     {
       "version": "2.1.0",
       "note": "Redesign VDO.ninja live stream interface with embedded and external window modes"
