@@ -31,17 +31,25 @@ export function buildBiblePassage({ bookMeta, chapter, startVerse, requestedCoun
 }
 
 /**
- * Detects whether a text overlay originated from the Bible module (via its
- * `bible:` title marker or an `(RVR1960)` reference header line).
+ * Returns `true` when the first non-empty line of `text` is a structured Bible
+ * reference header like `Salmos 23:1 (RVR1960)`.
  */
-export function isBibleOverlayText(text, title = '') {
-  if (typeof title === 'string' && /^bible(?::|$)/i.test(title.trim())) return true;
+export function hasScriptureHeaderLine(text) {
   if (typeof text !== 'string') return false;
   const firstLine = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find(Boolean);
   return Boolean(firstLine && REFERENCE_HEADER_RE.test(firstLine));
+}
+
+/**
+ * Detects whether a text overlay originated from the Bible module (via its
+ * `bible:` title marker or an `(RVR1960)` reference header line).
+ */
+export function isBibleOverlayText(text, title = '') {
+  if (typeof title === 'string' && /^bible(?::|$)/i.test(title.trim())) return true;
+  return hasScriptureHeaderLine(text);
 }
 
 /**

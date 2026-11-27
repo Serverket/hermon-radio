@@ -20,9 +20,12 @@ export function sanitizeAdUrl(url) {
 function normalizeAdEntry(item, idx, prefix = 'ad') {
   const src = typeof item.src === 'string' ? item.src.trim() : '';
   const title = typeof item.title === 'string' ? item.title.trim() : '';
+  const mediaType = resolveAdMediaType({ ...item, src });
+  const rawDuration = Number(item.durationMs);
+  const defaultDurationMs = mediaType === 'video' ? 30000 : 15000;
   return {
     id: item.id || `${prefix}-${src || title}-${idx}`,
-    mediaType: resolveAdMediaType({ ...item, src }),
+    mediaType,
     src,
     poster: typeof item.poster === 'string' ? item.poster.trim() : '',
     alt: typeof item.alt === 'string' ? item.alt.trim() : '',
@@ -32,8 +35,33 @@ function normalizeAdEntry(item, idx, prefix = 'ad') {
     url: sanitizeAdUrl(item.url),
     linkLabel: typeof item.linkLabel === 'string' && item.linkLabel.trim() ? item.linkLabel.trim() : 'Visitar ↗',
     hasAudio: item.hasAudio !== false,
+    durationMs: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : defaultDurationMs,
     isContactNote: Boolean(item.isContactNote) || (!src && SPONSOR_CONTACT_RE.test(title)),
   };
+}
+
+/**
+ * Picks a fair, time-slot-distributed starting index across rotating media ads
+ * proportional to each ad's `durationMs` so short visits distribute evenly across
+ * all sponsors rather than always favoring index 0.
+ */
+export function getInitialRotatingAdIndex(mediaAds, nowMs = Date.now()) {
+  if (!Array.isArray(mediaAds) || mediaAds.length <= 1) return 0;
+  const durations = mediaAds.map((ad) =>
+    Number.isFinite(ad?.durationMs) && ad.durationMs > 0
+      ? ad.durationMs
+      : ad?.mediaType === 'video'
+        ? 30000
+        : 15000
+  );
+  const totalMs = durations.reduce((acc, d) => acc + d, 0);
+  if (totalMs <= 0) return 0;
+  let offset = ((nowMs % totalMs) + totalMs) % totalMs;
+  for (let i = 0; i < durations.length; i += 1) {
+    if (offset < durations[i]) return i;
+    offset -= durations[i];
+  }
+  return 0;
 }
 
 /**

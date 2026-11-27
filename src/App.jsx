@@ -110,6 +110,18 @@ const imageSchedule = [
         url: 'https://acecambio.pro',
         linkLabel: 'acecambio.pro ↗',
         hasAudio: false,
+        durationMs: 30000,
+      },
+      {
+        id: 'contaexperto',
+        type: 'video',
+        src: '/programs/ads/ContaExperto_30s.webm',
+        alt: 'Publicidad ContaExperto - Tu contabilidad, bajo control',
+        title: 'ContaExperto - Tu contabilidad, bajo control',
+        url: 'https://www.contaexperto.com',
+        linkLabel: 'contaexperto.com ↗',
+        hasAudio: false,
+        durationMs: 30000,
       },
     ],
   },
@@ -378,11 +390,16 @@ function App() {
     if (cleanPayload.type === 'text') {
       // Prevent backend URL sniffing from reclassifying a text overlay as video.
       cleanPayload.url = '';
-    } else if (cleanPayload.url) {
-      if (cleanPayload.url.includes('vdo.ninja') || cleanPayload.url.includes('obs.ninja')) {
-        cleanPayload.type = 'vdoninja';
-      } else if (cleanPayload.url.includes('youtube.com') || cleanPayload.url.includes('youtu.be')) {
-        cleanPayload.type = 'youtube';
+    } else {
+      if (typeof cleanPayload.title === 'string' && /^bible(?::|$)/i.test(cleanPayload.title.trim())) {
+        cleanPayload.title = '';
+      }
+      if (cleanPayload.url) {
+        if (cleanPayload.url.includes('vdo.ninja') || cleanPayload.url.includes('obs.ninja')) {
+          cleanPayload.type = 'vdoninja';
+        } else if (cleanPayload.url.includes('youtube.com') || cleanPayload.url.includes('youtu.be')) {
+          cleanPayload.type = 'youtube';
+        }
       }
     }
 
@@ -417,7 +434,7 @@ function App() {
   };
 
   const clearBibleOverlay = async () => {
-    const saved = await saveOverlay({ ...overlay, visible: false });
+    const saved = await saveOverlay({ ...overlay, visible: false, title: '' });
     if (!saved) return false;
     setOverlay(saved);
     return true;
@@ -707,6 +724,8 @@ function App() {
                       ? 'Video'
                       : overlay.type === 'image'
                       ? 'Imagen'
+                      : isBibleOverlayText(overlay.text, overlay.title)
+                      ? 'Santa Biblia'
                       : 'Comunicado'}
                   </span>
                 </div>

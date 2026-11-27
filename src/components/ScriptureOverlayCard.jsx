@@ -2,6 +2,7 @@
 import { BookIcon } from './Icons';
 import {
   BIBLE_OVERLAY_DEFAULT_COLORS,
+  DEFAULT_OVERLAY,
   isLightHexColor,
   resolveHexColor,
 } from '../utils/overlayDefaults';
@@ -21,10 +22,11 @@ export default function ScriptureOverlayCard({
   variant = 'inline',
   forceBible = false,
 }) {
-  const safeBg = resolveHexColor(bgColor, BIBLE_OVERLAY_DEFAULT_COLORS.bgColor);
-  const safeText = resolveHexColor(textColor, BIBLE_OVERLAY_DEFAULT_COLORS.textColor);
-  const lightSurface = isLightHexColor(safeBg);
   const parsed = parseScriptureOverlay(text, title, { force: forceBible });
+  const fallbackColors = parsed ? BIBLE_OVERLAY_DEFAULT_COLORS : DEFAULT_OVERLAY;
+  const safeBg = resolveHexColor(bgColor, fallbackColors.bgColor);
+  const safeText = resolveHexColor(textColor, fallbackColors.textColor);
+  const lightSurface = isLightHexColor(safeBg);
 
   const isFullscreen = variant === 'fullscreen';
   const isTooltip = variant === 'tooltip';

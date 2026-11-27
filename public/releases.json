@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.1.0",
-    "note": "Bible overlay publishing and live verse controls to admin dock"
+    "version": "3.1.1",
+    "note": "Fix plain-text overlay vs Bible styling and add 50/50 rotating ContaExperto ad in Alfa y Omega"
   },
   "history": [
+    {
+      "version": "3.1.0",
+      "note": "Bible overlay publishing and live verse controls to admin dock"
+    },
     {
       "version": "3.0.0",
       "note": "Golden Silk PWA redesign, enhanced Bible with daily verse, Suiche 7B QR payments, and program ad showcase"

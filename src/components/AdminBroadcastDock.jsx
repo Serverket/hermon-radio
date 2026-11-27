@@ -17,6 +17,7 @@ import {
   DockEdgeIcon,
 } from './Icons';
 import { DEFAULT_OVERLAY } from '../utils/overlayDefaults';
+import { hasScriptureHeaderLine, isBibleOverlayText } from '../utils/biblePassage';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 
 const DOCK_EDGE_KEY = 'hermon_admin_dock_edge';
@@ -354,6 +355,32 @@ const AdminBroadcastDock = ({
   const isVerticalRail = isVertical && adminMinimized;
   const { baseClass, style: containerPosStyle } = getEdgeContainerLayout(edge);
   const updateFields = (fields) => setOverlay((o) => ({ ...o, ...fields }));
+  const updatePlainTextFields = (fields) =>
+    setOverlay((o) => ({
+      ...o,
+      ...fields,
+      // Editing text directly in the broadcast dock is a plain announcement unless
+      // the text itself still begins with a structured (RVR1960) header.
+      ...(fields.text !== undefined && !hasScriptureHeaderLine(fields.text) ? { title: '' } : {}),
+    }));
+  const selectSourceType = (nextType) => {
+    setOverlay((o) => {
+      if (nextType === 'text' && o.type !== 'text') {
+        const hadStaleBible = isBibleOverlayText(o.text, o.title);
+        if (hadStaleBible && (!o.visible || !hasScriptureHeaderLine(o.text))) {
+          return {
+            ...o,
+            type: 'text',
+            title: '',
+            text: o.visible && o.text ? o.text : '',
+            bgColor: DEFAULT_OVERLAY.bgColor,
+            textColor: DEFAULT_OVERLAY.textColor,
+          };
+        }
+      }
+      return { ...o, type: nextType };
+    });
+  };
   const renderBibleButton = (sizeClass) =>
     adminAuthed && (
       <button
@@ -400,7 +427,7 @@ const AdminBroadcastDock = ({
                 key={opt.id}
                 type="button"
                 title={opt.label}
-                onClick={() => setOverlay((o) => ({ ...o, type: opt.id }))}
+                onClick={() => selectSourceType(opt.id)}
                 className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
                   overlay.type === opt.id
                     ? 'btn-opal-gold'
@@ -456,7 +483,7 @@ const AdminBroadcastDock = ({
       {/* Content Inputs */}
       <div className="space-y-3">
         {overlay.type === 'text' && (
-          <OverlayTextFields value={overlay} onChange={updateFields} />
+          <OverlayTextFields value={overlay} onChange={updatePlainTextFields} />
         )}
 
         {overlay.type === 'image' && (
@@ -774,7 +801,11 @@ const AdminBroadcastDock = ({
             <button
               type="button"
               onClick={async () => {
-                const saved = await saveOverlay(overlay);
+                const payload =
+                  overlay.type === 'text' && !overlay.text?.trim()
+                    ? { ...overlay, title: '' }
+                    : overlay;
+                const saved = await saveOverlay(payload);
                 if (saved) setOverlay(saved);
               }}
               className="btn-opal-gold px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5"
@@ -892,7 +923,7 @@ const AdminBroadcastDock = ({
                       title={`${opt.label} (abrir)`}
                       aria-label={opt.label}
                       onClick={() => {
-                        setOverlay((o) => ({ ...o, type: opt.id }));
+                        selectSourceType(opt.id);
                         setAdminMinimized(false);
                       }}
                       className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all ${
