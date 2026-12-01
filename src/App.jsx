@@ -20,6 +20,8 @@ import { DEFAULT_POSTER_THEME, extractPosterTheme, applyPosterTheme } from './ut
 import { getDailyVerse } from './utils/dailyVerse';
 import { copyTextSafe } from './utils/clipboard';
 import { normalizeProgramAds } from './utils/programAds';
+import useProgramSchedule from './hooks/useProgramSchedule';
+import { putProgramas } from './programasClient';
 import { getProgramContactConfig } from './utils/programContact';
 import {
   ShareIcon,
@@ -203,6 +205,11 @@ function App() {
   const [externalMode, setExternalMode] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(false);
   const [toast, setToast] = useState(null);
+  const {
+    schedule: programSchedule,
+    document: programasDocument,
+    applyDocument: applyProgramasDocument,
+  } = useProgramSchedule(OVERLAY_BASE_URL, imageSchedule);
 
   const showToast = (message, type = 'success') => {
     const next = { message, type };
@@ -227,7 +234,7 @@ function App() {
       const currentDay = now.day();
       const currentTime = now.format('HH:mm');
 
-      const dateRangeImage = imageSchedule.find(
+      const dateRangeImage = programSchedule.find(
         (schedule) =>
           schedule.startDate &&
           schedule.endDate &&
@@ -245,7 +252,7 @@ function App() {
 
       if (scheduledAdTime) return randomAds[Math.floor(Math.random() * randomAds.length)];
 
-      const scheduledImage = imageSchedule.find((schedule) => {
+      const scheduledImage = programSchedule.find((schedule) => {
         const nowTime = moment(currentTime, 'HH:mm');
         const scheduleTime = moment(schedule.time, 'HH:mm');
         const scheduleEndTime = moment(schedule.time, 'HH:mm').add(schedule.duration, 'minutes');
@@ -265,7 +272,7 @@ function App() {
     updateImage();
     const interval = setInterval(updateImage, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [programSchedule]);
 
   useEffect(() => {
     AOS.init({
@@ -415,6 +422,31 @@ function App() {
         showToast('Error al actualizar la transmisión', 'error');
       }
       return null;
+    }
+  };
+
+  const saveProgramSchedule = async (document) => {
+    if (!adminAuthed) {
+      showToast('Inicia sesión para editar la programación', 'error');
+      return false;
+    }
+    if (!OVERLAY_BASE_URL) {
+      showToast('Configure VITE_OVERLAY_BASE_URL', 'error');
+      return false;
+    }
+    try {
+      const saved = await putProgramas(OVERLAY_BASE_URL, adminCreds, document);
+      applyProgramasDocument(saved, 'network');
+      showToast('Programación actualizada');
+      return true;
+    } catch (err) {
+      if (err.message === 'unauthorized') {
+        setAdminAuthed(false);
+        showToast('Vuelve a iniciar sesión para editar', 'error');
+      } else {
+        showToast(err.message || 'Error al guardar la programación', 'error');
+      }
+      return false;
     }
   };
 
@@ -1196,7 +1228,10 @@ function App() {
           isOpen={showScheduleModal}
           onClose={() => setShowScheduleModal(false)}
           darkMode={darkToggle}
-          schedule={imageSchedule}
+          schedule={programSchedule}
+          scheduleDocument={programasDocument}
+          canEdit={adminAuthed}
+          onSaveDocument={saveProgramSchedule}
         />
       </div>
     </div>

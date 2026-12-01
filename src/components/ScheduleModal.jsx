@@ -32,8 +32,12 @@ const isCultoEspecial = (program) => program.name === 'Culto Especial de Fin de 
 
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-export default function ScheduleModal({ isOpen, onClose, darkMode, schedule }) {
+export default function ScheduleModal({ isOpen, onClose, darkMode, schedule, scheduleDocument, canEdit = false, onSaveDocument }) {
   const [selectedProgram, setSelectedProgram] = useState(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorDraft, setEditorDraft] = useState('');
+  const [editorError, setEditorError] = useState('');
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const currentDay = moment().day();
   const [mobileDay, setMobileDay] = useState(currentDay);
 
@@ -47,6 +51,24 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule }) {
       });
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (scheduleDocument) setEditorDraft(JSON.stringify(scheduleDocument, null, 2));
+  }, [scheduleDocument]);
+
+  const saveEditor = async () => {
+    try {
+      const parsed = JSON.parse(editorDraft);
+      setEditorError('');
+      setSavingSchedule(true);
+      const saved = await onSaveDocument?.(parsed);
+      if (saved) setEditorOpen(false);
+    } catch (error) {
+      setEditorError(error instanceof SyntaxError ? 'JSON inválido: revisa comillas, comas y llaves.' : error.message);
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -143,7 +165,7 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule }) {
       onClick={onClose}
     >
       <div
-        className="glass-shell rounded-[28px] w-full max-w-7xl h-[90vh] max-h-[860px] flex flex-col overflow-hidden text-left"
+        className="glass-shell relative rounded-[28px] w-full max-w-7xl h-[90vh] max-h-[860px] flex flex-col overflow-hidden text-left"
         onClick={(e) => e.stopPropagation()}
         data-aos="zoom-in"
         data-aos-duration="350"
@@ -163,6 +185,18 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule }) {
               </p>
             </div>
           </div>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setEditorOpen(true)}
+              disabled={!scheduleDocument}
+              title={scheduleDocument ? 'Editar programación' : 'La programación dinámica aún no está disponible'}
+              className="px-3.5 h-10 rounded-full btn-opal-gold text-xs font-extrabold flex items-center justify-center flex-shrink-0 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              Editar
+            </button>
+          )}
 
           <button
             type="button"
@@ -320,6 +354,40 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule }) {
             </p>
           )}
         </div>
+
+        {editorOpen && (
+          <div className="absolute inset-0 z-20 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md rounded-[28px] flex flex-col p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-white/10">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-800 dark:text-white">Editor de programación</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Edita el documento JSON canónico. Los cambios se guardan en el backend y se propagan a Radio Hermón y la página de la iglesia.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditorOpen(false)}
+                aria-label="Cerrar editor"
+                className="w-9 h-9 rounded-full glass-pill text-slate-600 dark:text-slate-300 flex items-center justify-center"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <textarea
+              value={editorDraft}
+              onChange={(event) => setEditorDraft(event.target.value)}
+              spellCheck={false}
+              className="flex-1 min-h-0 mt-4 w-full resize-none rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 p-4 font-mono text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-400"
+              aria-label="JSON de programación"
+            />
+            {editorError && <p className="mt-2 text-xs font-bold text-rose-600 dark:text-rose-300">{editorError}</p>}
+            <div className="flex flex-wrap justify-end gap-2 pt-4">
+              <button type="button" onClick={() => setEditorDraft(JSON.stringify(scheduleDocument, null, 2))} className="glass-pill px-4 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200">Restaurar</button>
+              <button type="button" onClick={() => setEditorOpen(false)} className="glass-pill px-4 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200">Cancelar</button>
+              <button type="button" onClick={saveEditor} disabled={savingSchedule} className="btn-opal-gold px-4 py-2 rounded-xl text-xs font-extrabold disabled:opacity-60">
+                {savingSchedule ? 'Guardando…' : 'Guardar programación'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

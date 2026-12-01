@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import pkg from 'pg';
+import { seedProgramasDocument, validateProgramasDocument, flattenProgramas, withAbsoluteAssets, currentProgram } from './programas.js';
 
 const { Pool } = pkg;
 
@@ -10,6 +11,7 @@ const DATABASE_URL = process.env.DATABASE_URL || '';
 const ADMIN_USER = process.env.ADMIN_USER || '';
 const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const CORS_ORIGINS = (process.env.CORS_ORIGINS || '*').split(',').map((s) => s.trim());
+const RADIO_PUBLIC_URL = (process.env.RADIO_PUBLIC_URL || 'https://www.radiohermonfm.com').replace(/\/$/, '');
 
 // Postgres pool (optional). If DATABASE_URL is missing, use in-memory state.
 let pool = null;
@@ -99,6 +101,7 @@ async function initDb() {
       overlay.type = 'image';
     }
   }
+  await initProgramasDb();
 }
 
 async function saveOverlay(newState) {
@@ -108,6 +111,41 @@ async function saveOverlay(newState) {
       [overlay.visible, overlay.type, overlay.url, overlay.position, overlay.fit, overlay.source, overlay.title, overlay.text, overlay.bgColor, overlay.textColor, overlay.updated_at]);
   }
   broadcast(overlay);
+}
+
+// Program schedule state (canonical document persisted as JSONB when Postgres is configured)
+let programas = seedProgramasDocument();
+const programaClients = new Set();
+
+function broadcastProgramas() {
+  const payload = `data: ${JSON.stringify(withAbsoluteAssets(programas, RADIO_PUBLIC_URL))}\n\n`;
+  for (const res of programaClients) {
+    try { res.write(payload); } catch { /* drop on error */ }
+  }
+}
+
+async function initProgramasDb() {
+  if (!pool) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS programas_state (
+    id INT PRIMARY KEY,
+    payload JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+  )`);
+  const { rows, rowCount } = await pool.query('SELECT payload FROM programas_state WHERE id=1');
+  if (rowCount === 0) {
+    await pool.query('INSERT INTO programas_state (id, payload, updated_at) VALUES (1, $1, $2)', [programas, programas.updatedAt]);
+  } else {
+    programas = validateProgramasDocument(rows[0].payload);
+  }
+}
+
+async function saveProgramas(input) {
+  programas = validateProgramasDocument(input);
+  if (pool) {
+    await pool.query(`INSERT INTO programas_state (id, payload, updated_at) VALUES (1, $1, $2)
+      ON CONFLICT (id) DO UPDATE SET payload=$1, updated_at=$2`, [programas, programas.updatedAt]);
+  }
+  broadcastProgramas();
 }
 
 // SSE clients
@@ -130,6 +168,37 @@ app.get('/health', (req, res) => {
     timestamp: new Date().toISOString(),
     clients: clients.size
   });
+});
+
+app.get('/programas', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
+  res.json(withAbsoluteAssets(programas, RADIO_PUBLIC_URL));
+});
+
+app.get('/programas/actual', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ actual: currentProgram(withAbsoluteAssets(programas, RADIO_PUBLIC_URL)) });
+});
+
+app.get('/programas/stream', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'Access-Control-Allow-Origin': req.headers.origin || '*',
+  });
+  res.write(`data: ${JSON.stringify(withAbsoluteAssets(programas, RADIO_PUBLIC_URL))}\n\n`);
+  programaClients.add(res);
+  req.on('close', () => programaClients.delete(res));
+});
+
+app.put('/programas', requireAdmin, async (req, res) => {
+  try {
+    await saveProgramas(req.body);
+    res.json(withAbsoluteAssets(programas, RADIO_PUBLIC_URL));
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
 });
 
 app.get('/overlay/auth-check', requireAdmin, (req, res) => { res.status(204).end(); });

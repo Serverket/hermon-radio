@@ -7,6 +7,10 @@ Express + PostgreSQL service to store and broadcast overlay state. Provides REST
 - `GET /overlay/auth-check` (Basic Auth) → Validates credentials, returns 204 on success
 - `PUT /overlay` (Basic Auth) → Updates state
 - `GET /overlay/stream` → Server-Sent Events (SSE) feed of state changes
+- `GET /programas` → Public canonical radio schedule with absolute cover URLs
+- `GET /programas/actual` → Current program using the America/Caracas timezone
+- `GET /programas/stream` → SSE feed of schedule changes
+- `PUT /programas` (Basic Auth) → Validates and replaces the canonical schedule document
 
 State example:
 ```json
@@ -47,6 +51,7 @@ Defaults to in-memory if `DATABASE_URL` is not set. PostgreSQL table `overlay_st
 - `DATABASE_URL` (optional; enables persistence)
 - `ADMIN_USER`, `ADMIN_PASS` (required for PUT /overlay)
 - `CORS_ORIGINS` (comma-separated; e.g., `http://localhost:5173,https://your-frontend.vercel.app`)
+- `RADIO_PUBLIC_URL` (public frontend origin used to make program cover URLs absolute)
 
 ## Streaming (RTMP -> HLS)
 This backend can optionally run a Node-Media-Server (NMS) instance for RTMP ingest and HLS output.

@@ -1,7 +1,7 @@
 <div id="header" align="center">  
 <img src="./public/cover.png" alt="Cover" title="Radio Hermón 95.3 FM">  
 
-# Hermon Radio &middot; ![Release Status](https://img.shields.io/badge/release-v3.1.1-d97706.svg) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)  
+# Hermon Radio &middot; ![Release Status](https://img.shields.io/badge/release-v3.2.0-d97706.svg) [![npm version](https://img.shields.io/npm/v/react.svg?style=flat)](https://www.npmjs.com/package/react) [![GitHub license](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)  
 Church Radio PWA with advanced streaming overlays, crafted with Vite and Tailwind CSS.  
 </div>  
 

@@ -1,7 +1,7 @@
 {
   "name": "hermon-radio",
   "private": true,
-  "version": "3.1.1",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "dev:bun": "bunx vite",
     "build:bun": "bunx vite build",
     "preview:bun": "bunx vite preview",
-    "release": "bun run scripts/release.js"
+    "release": "bun run scripts/release.js",
+    "test": "npm --prefix backend test"
   },
   "dependencies": {
     "aos": "^2.3.4",

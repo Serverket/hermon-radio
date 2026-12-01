@@ -10,7 +10,8 @@
     "start": "node src/index.js",
     "dev": "NODE_ENV=development nodemon src/index.js",
     "start:bun": "bun run start",
-    "dev:bun": "bunx nodemon src/index.js"
+    "dev:bun": "bunx nodemon src/index.js",
+    "test": "node --test src/programas.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

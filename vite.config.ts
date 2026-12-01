@@ -50,7 +50,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/overlay/i,
+            urlPattern: /\/(overlay|programas)/i,
             handler: "NetworkFirst",
             options: {
               cacheName: "api-cache",

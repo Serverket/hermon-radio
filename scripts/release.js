@@ -146,6 +146,7 @@ try {
   // 4. Environment dependency sanity check + lint + typecheck + build targets
   console.log('\n🔎  Verificando dependencias, lint, tipos y compilación...');
   run('bun install --frozen-lockfile || bun install');
+  run('npm test');
   run('npm run lint');
   run('node ./node_modules/.bin/tsc --noEmit');
   run('bun run build');
