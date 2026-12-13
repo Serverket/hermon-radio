@@ -87,7 +87,7 @@ export const defaultProgramas = {
       "id": "dios-y-sus-maravillas",
       "name": "Dios y sus maravillas",
       "header": "Estás en sintonía de",
-      "description": "Charlas | Música en vivo | Consejos | Reflexión",
+      "description": "Charlas | Reflexiones | Tips médicos | Música en vivo",
       "whatsapp": "",
       "image": "/programs/regular/Diosysusmaravillas.webp",
       "images": [],
@@ -96,7 +96,7 @@ export const defaultProgramas = {
         {
           "day": 1,
           "time": "13:00",
-          "duration": 180
+          "duration": 120
         }
       ],
       "active": true,
@@ -112,6 +112,11 @@ export const defaultProgramas = {
       "images": [],
       "ads": [],
       "slots": [
+        {
+          "day": 0,
+          "time": "15:00",
+          "duration": 60
+        },
         {
           "day": 1,
           "time": "15:00",
@@ -134,6 +139,11 @@ export const defaultProgramas = {
         },
         {
           "day": 5,
+          "time": "15:00",
+          "duration": 60
+        },
+        {
+          "day": 6,
           "time": "15:00",
           "duration": 60
         }

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seedProgramasDocument, validateProgramasDocument, flattenProgramas, withAbsoluteAssets, currentProgram } from './programas.js';
 
-test('seed schedule exposes 20 programs and 33 weekly slots', () => {
+test('seed schedule exposes 20 programs and 35 weekly slots', () => {
   const doc = seedProgramasDocument();
   assert.equal(doc.programs.length, 20);
-  assert.equal(flattenProgramas(doc).length, 33);
+  assert.equal(flattenProgramas(doc).length, 35);
 });
 
 test('validator rejects duplicate program ids', () => {

@@ -63,7 +63,7 @@ const imageSchedule = [
   // Monday
   { day: 1, time: '06:00', duration: 60, image: '/programs/regular/DesayunoEspiritual.webp', name: 'Desayuno Espiritual', header: 'Estás en sintonía de', footer: 'Vivencias, reflexiones y meditaciones a través de la palabra de Dios', whatsapp: '+58 424-384-9175' },
   { day: 1, time: '09:00', duration: 120, image: '/programs/regular/LasSagradasEscrituras.webp', name: 'Escudriñando Las Sagradas Escrituras', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
-  { day: 1, time: '13:00', duration: 180, image: '/programs/regular/Diosysusmaravillas.webp', name: 'Dios y sus maravillas', header: 'Estás en sintonía de', footer: 'Charlas | Música en vivo | Consejos | Reflexión' },
+  { day: 1, time: '13:00', duration: 120, image: '/programs/regular/Diosysusmaravillas.webp', name: 'Dios y sus maravillas', header: 'Estás en sintonía de', footer: 'Charlas | Reflexiones | Tips médicos | Música en vivo' },
   { day: 1, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
 
   // Tuesday
@@ -132,11 +132,13 @@ const imageSchedule = [
 
   // Saturday
   { day: 6, time: '05:00', duration: 120, image: '/programs/regular/AmanecerConCristo.webp', name: 'Amanecer con Cristo', header: 'Estás en sintonía de', footer: 'Patrocinadores: Inversiones y Variedad Yalex A&B | Inversiones Karvican | Cerrajería El Cóndor' },
+  { day: 6, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 6, time: '16:00', duration: 120, image: '/programs/regular/EnOndaConCristo.webp', name: 'En Onda Con Cristo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 6, time: '21:00', duration: 60, image: '/programs/regular/VivenciasenCristo.webp', name: 'Vivencias en Cristo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
 
   // Sunday
   { day: 0, time: '07:00', duration: 120, image: '/programs/regular/Micasayyo.webp', name: 'Mi Casa y Yo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
+  { day: 0, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 0, time: '16:00', duration: 120, images: ['/programs/regular/seguidoresdecristo1.webp', '/programs/regular/seguidoresdecristo2.webp', '/programs/regular/seguidoresdecristo4.webp'], name: 'Seguidores de Cristo', header: 'Estás en sintonía de', footer: '¿Con qué limpiará el joven su camino? Con guardar tu palabra. - Salmos 119:9' },
 ];
 
