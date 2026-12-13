@@ -3,6 +3,13 @@ import express from 'express';
 import cors from 'cors';
 import pkg from 'pg';
 import { seedProgramasDocument, validateProgramasDocument, flattenProgramas, withAbsoluteAssets, currentProgram } from './programas.js';
+import {
+  createDefaultOverlayState,
+  hydrateOverlayState,
+  extractStateMeta,
+  applyOverlayAction,
+  applyLegacyPut,
+} from './overlayState.js';
 
 const { Pool } = pkg;
 
@@ -40,20 +47,8 @@ function requireAdmin(req, res, next) {
   return res.status(403).json({ error: 'Forbidden' });
 }
 
-// Overlay state in-memory fallback
-let overlay = {
-  visible: false,
-  type: 'image', // image | youtube | text
-  url: '',       // http URL or youtube link
-  position: 'inline', // inline | fullscreen
-  fit: 'contain', // contain | cover
-  source: 'url',  // url only for server-side state
-  title: '',
-  text: '',
-  bgColor: '#2563eb',
-  textColor: '#ffffff',
-  updated_at: new Date().toISOString(),
-};
+// Overlay state in-memory fallback (with multi-device revision, caption layer, and recent sources)
+let overlay = createDefaultOverlayState();
 
 async function initDb() {
   if (!pool) return; // in-memory mode
@@ -69,46 +64,60 @@ async function initDb() {
     text TEXT NOT NULL,
     bg_color TEXT NOT NULL,
     text_color TEXT NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    state_meta JSONB
   )`);
-  // Migration safety: ensure text column exists for existing deployments
+  // Migration safety: ensure newer columns exist for existing deployments
   await pool.query("ALTER TABLE overlay_state ADD COLUMN IF NOT EXISTS text TEXT");
   await pool.query("ALTER TABLE overlay_state ADD COLUMN IF NOT EXISTS bg_color TEXT");
   await pool.query("ALTER TABLE overlay_state ADD COLUMN IF NOT EXISTS text_color TEXT");
+  await pool.query("ALTER TABLE overlay_state ADD COLUMN IF NOT EXISTS state_meta JSONB");
   const { rowCount } = await pool.query('SELECT 1 FROM overlay_state WHERE id=1');
   if (rowCount === 0) {
-    await pool.query('INSERT INTO overlay_state (id, visible, type, url, position, fit, source, title, text, bg_color, text_color, updated_at) VALUES (1, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-      [overlay.visible, overlay.type, overlay.url, overlay.position, overlay.fit, overlay.source, overlay.title, overlay.text, overlay.bgColor, overlay.textColor, overlay.updated_at]);
+    await pool.query(
+      'INSERT INTO overlay_state (id, visible, type, url, position, fit, source, title, text, bg_color, text_color, updated_at, state_meta) VALUES (1, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+      [
+        overlay.visible,
+        overlay.type,
+        overlay.url,
+        overlay.position,
+        overlay.fit,
+        overlay.source,
+        overlay.title,
+        overlay.text,
+        overlay.bgColor,
+        overlay.textColor,
+        overlay.updated_at,
+        extractStateMeta(overlay),
+      ]
+    );
   } else {
     const { rows } = await pool.query('SELECT * FROM overlay_state WHERE id=1');
-    const r = rows[0];
-    overlay = {
-      visible: r.visible,
-      type: r.type,
-      url: r.url,
-      position: r.position,
-      fit: r.fit,
-      source: r.source,
-      title: r.title,
-      text: r.text || '',
-      bgColor: r.bg_color || '#2563eb',
-      textColor: r.text_color || '#ffffff',
-      updated_at: r.updated_at.toISOString(),
-    };
-    // Coerce unsupported types to a supported one
-    const allowedTypes = ['image', 'youtube', 'text', 'vdoninja', 'twitch', 'custom', 'facebook'];
-    if (!allowedTypes.includes(overlay.type)) {
-      overlay.type = 'image';
-    }
+    overlay = hydrateOverlayState(rows[0]);
   }
   await initProgramasDb();
 }
 
-async function saveOverlay(newState) {
-  overlay = { ...overlay, ...newState, updated_at: new Date().toISOString() };
+async function saveOverlay(nextState) {
+  overlay = nextState;
   if (pool) {
-    await pool.query('UPDATE overlay_state SET visible=$1, type=$2, url=$3, position=$4, fit=$5, source=$6, title=$7, text=$8, bg_color=$9, text_color=$10, updated_at=$11 WHERE id=1',
-      [overlay.visible, overlay.type, overlay.url, overlay.position, overlay.fit, overlay.source, overlay.title, overlay.text, overlay.bgColor, overlay.textColor, overlay.updated_at]);
+    await pool.query(
+      'UPDATE overlay_state SET visible=$1, type=$2, url=$3, position=$4, fit=$5, source=$6, title=$7, text=$8, bg_color=$9, text_color=$10, updated_at=$11, state_meta=$12 WHERE id=1',
+      [
+        overlay.visible,
+        overlay.type,
+        overlay.url,
+        overlay.position,
+        overlay.fit,
+        overlay.source,
+        overlay.title,
+        overlay.text,
+        overlay.bgColor,
+        overlay.textColor,
+        overlay.updated_at,
+        extractStateMeta(overlay),
+      ]
+    );
   }
   broadcast(overlay);
 }
@@ -204,33 +213,24 @@ app.put('/programas', requireAdmin, async (req, res) => {
 app.get('/overlay/auth-check', requireAdmin, (req, res) => { res.status(204).end(); });
 
 app.get('/overlay', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json(overlay);
 });
 
+app.post('/overlay/action', requireAdmin, async (req, res) => {
+  const { action, payload, deviceId } = req.body || {};
+  try {
+    const next = applyOverlayAction(overlay, action, payload, deviceId || req.headers['x-device-id'] || '');
+    await saveOverlay(next);
+    res.json(overlay);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 app.put('/overlay', requireAdmin, async (req, res) => {
-  const b = req.body || {};
-  // validate
-  const allowedTypes = ['image', 'youtube', 'text', 'vdoninja', 'twitch', 'custom'];
-  const allowedPositions = ['inline', 'fullscreen'];
-  const allowedFit = ['contain', 'cover'];
-
-  // Forcecorrect type on backend (ultimate source of truth)
-  let finalType = allowedTypes.includes(b.type) ? b.type : overlay.type;
-  if (b.url && (b.url.includes('vdo.ninja') || b.url.includes('obs.ninja'))) finalType = 'vdoninja';
-  if (b.url && (b.url.includes('youtube.com') || b.url.includes('youtu.be'))) finalType = 'youtube';
-
-  const next = {
-    visible: Boolean(b.visible),
-    type: finalType,
-    url: typeof b.url === 'string' ? b.url : overlay.url,
-    position: allowedPositions.includes(b.position) ? b.position : overlay.position,
-    fit: allowedFit.includes(b.fit) ? b.fit : overlay.fit,
-    source: 'url',
-    title: typeof b.title === 'string' ? b.title : overlay.title,
-    text: typeof b.text === 'string' ? b.text : overlay.text,
-    bgColor: typeof b.bgColor === 'string' ? b.bgColor : overlay.bgColor,
-    textColor: typeof b.textColor === 'string' ? b.textColor : overlay.textColor,
-  };
+  const actor = req.headers['x-device-id'] || '';
+  const next = applyLegacyPut(overlay, req.body || {}, actor);
   await saveOverlay(next);
   res.json(overlay);
 });

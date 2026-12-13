@@ -1,3 +1,11 @@
+export const DEFAULT_CAPTION = {
+  visible: false,
+  text: '',
+  title: '',
+  bgColor: '#fbf5e6',
+  textColor: '#261d10',
+};
+
 export const DEFAULT_OVERLAY = {
   visible: false,
   type: 'image',
@@ -8,7 +16,51 @@ export const DEFAULT_OVERLAY = {
   textColor: '#ffffff',
   position: 'inline',
   fit: 'contain',
+  revision: 0,
+  updatedBy: '',
+  caption: { ...DEFAULT_CAPTION },
+  previousSource: null,
+  recentSources: [],
 };
+
+export function normalizeOverlayState(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  let type = src.type || DEFAULT_OVERLAY.type;
+  const url = typeof src.url === 'string' ? src.url : DEFAULT_OVERLAY.url;
+
+  if (type !== 'text' && url) {
+    if (url.includes('vdo.ninja') || url.includes('obs.ninja')) type = 'vdoninja';
+    else if (url.includes('youtube.com') || url.includes('youtu.be')) type = 'youtube';
+  }
+
+  const rawCaption = src.caption && typeof src.caption === 'object' ? src.caption : DEFAULT_CAPTION;
+  const captionText = typeof rawCaption.text === 'string' ? rawCaption.text : '';
+
+  return {
+    ...DEFAULT_OVERLAY,
+    ...src,
+    visible: Boolean(src.visible),
+    type,
+    url: type === 'text' ? '' : url,
+    title: typeof src.title === 'string' ? src.title : '',
+    text: typeof src.text === 'string' ? src.text : '',
+    bgColor: typeof src.bgColor === 'string' && src.bgColor ? src.bgColor : DEFAULT_OVERLAY.bgColor,
+    textColor: typeof src.textColor === 'string' && src.textColor ? src.textColor : DEFAULT_OVERLAY.textColor,
+    position: src.position === 'fullscreen' ? 'fullscreen' : 'inline',
+    fit: src.fit === 'cover' ? 'cover' : 'contain',
+    revision: Number.isInteger(src.revision) ? src.revision : 0,
+    updatedBy: typeof src.updatedBy === 'string' ? src.updatedBy : '',
+    caption: {
+      visible: Boolean(rawCaption.visible && captionText.trim()),
+      text: captionText,
+      title: typeof rawCaption.title === 'string' ? rawCaption.title : '',
+      bgColor: typeof rawCaption.bgColor === 'string' && rawCaption.bgColor ? rawCaption.bgColor : DEFAULT_CAPTION.bgColor,
+      textColor: typeof rawCaption.textColor === 'string' && rawCaption.textColor ? rawCaption.textColor : DEFAULT_CAPTION.textColor,
+    },
+    previousSource: src.previousSource && typeof src.previousSource === 'object' ? src.previousSource : null,
+    recentSources: Array.isArray(src.recentSources) ? src.recentSources : [],
+  };
+}
 
 export const BIBLE_OVERLAY_DEFAULT_COLORS = {
   bgColor: '#fbf5e6',

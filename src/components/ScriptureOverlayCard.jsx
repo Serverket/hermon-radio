@@ -31,6 +31,9 @@ export default function ScriptureOverlayCard({
   const isFullscreen = variant === 'fullscreen';
   const isTooltip = variant === 'tooltip';
   const isPreviewFullscreen = variant === 'preview-fullscreen';
+  const isVideoOverlay = variant === 'video-overlay';
+  const isVideoOverlayFullscreen = variant === 'video-overlay-fullscreen';
+  const isAnyVideoOverlay = isVideoOverlay || isVideoOverlayFullscreen;
 
   // Harmonized Golden Silk accents that adapt cleanly to light or dark custom backgrounds
   const borderColor = lightSurface ? 'rgba(189, 143, 42, 0.34)' : 'rgba(223, 188, 88, 0.32)';
@@ -60,12 +63,16 @@ export default function ScriptureOverlayCard({
   if (!parsed) {
     return (
       <div
-        className={`w-full text-center shadow-sm ${
+        className={`w-full text-center ${
           isFullscreen
             ? 'inline-block max-w-full rounded-2xl px-6 py-4 shadow-2xl'
-            : isTooltip
-              ? 'rounded-xl px-3 py-2.5 max-h-40 overflow-y-auto shadow-inner'
-              : 'rounded-xl px-4 py-4'
+            : isVideoOverlayFullscreen
+              ? 'inline-block max-w-full rounded-2xl px-5 py-3 shadow-2xl backdrop-blur-md'
+              : isVideoOverlay
+                ? 'rounded-xl px-3 py-2 shadow-xl backdrop-blur-md max-h-28 overflow-y-auto'
+                : isTooltip
+                  ? 'rounded-xl px-3 py-2.5 max-h-40 overflow-y-auto shadow-inner'
+                  : 'rounded-xl px-4 py-4 shadow-sm'
         }`}
         style={{ backgroundColor: safeBg, color: safeText }}
       >
@@ -73,9 +80,13 @@ export default function ScriptureOverlayCard({
           className={`font-bold whitespace-pre-wrap break-words ${
             isFullscreen
               ? 'text-2xl sm:text-4xl lg:text-6xl'
-              : isTooltip
-                ? 'text-xs sm:text-[13px] leading-snug'
-                : 'text-base sm:text-lg'
+              : isVideoOverlayFullscreen
+                ? 'text-lg sm:text-2xl lg:text-3xl leading-snug'
+                : isVideoOverlay
+                  ? 'text-xs sm:text-sm leading-snug'
+                  : isTooltip
+                    ? 'text-xs sm:text-[13px] leading-snug'
+                    : 'text-base sm:text-lg'
           }`}
         >
           {text}
@@ -88,42 +99,58 @@ export default function ScriptureOverlayCard({
 
   const containerPadding = isFullscreen
     ? 'px-6 py-7 sm:px-10 sm:py-10 rounded-3xl shadow-2xl'
-    : isPreviewFullscreen
-      ? 'px-5 py-5 sm:px-6 sm:py-6 rounded-2xl shadow-xl'
-      : isTooltip
-        ? 'px-3.5 py-3 rounded-xl max-h-44 overflow-y-auto shadow-inner'
-        : 'px-4 py-4 sm:px-5 sm:py-5 rounded-2xl shadow-sm max-h-[46vh] overflow-y-auto';
+    : isVideoOverlayFullscreen
+      ? 'px-5 py-4 sm:px-7 sm:py-5 rounded-2xl shadow-2xl backdrop-blur-md max-h-[38vh] overflow-y-auto'
+      : isVideoOverlay
+        ? 'px-3 py-2.5 rounded-xl shadow-xl backdrop-blur-md max-h-[54%] overflow-y-auto'
+        : isPreviewFullscreen
+          ? 'px-5 py-5 sm:px-6 sm:py-6 rounded-2xl shadow-xl'
+          : isTooltip
+            ? 'px-3.5 py-3 rounded-xl max-h-44 overflow-y-auto shadow-inner'
+            : 'px-4 py-4 sm:px-5 sm:py-5 rounded-2xl shadow-sm max-h-[46vh] overflow-y-auto';
 
   const pillSizeClass = isFullscreen
     ? 'px-4 py-1.5 text-sm sm:text-base gap-2'
-    : isTooltip
-      ? 'px-2.5 py-0.5 text-[11px] gap-1.5'
-      : 'px-3.5 py-1 text-xs sm:text-sm gap-1.5';
+    : isVideoOverlayFullscreen
+      ? 'px-3 py-1 text-xs sm:text-sm gap-1.5'
+      : isVideoOverlay || isTooltip
+        ? 'px-2.5 py-0.5 text-[10px] sm:text-[11px] gap-1'
+        : 'px-3.5 py-1 text-xs sm:text-sm gap-1.5';
 
   const singleQuoteClass = isFullscreen
     ? 'font-scripture italic text-2xl sm:text-4xl lg:text-[44px] leading-[1.55] font-medium text-center'
-    : isPreviewFullscreen
-      ? 'font-scripture italic text-lg sm:text-xl leading-[1.6] font-medium text-center'
-      : isTooltip
-        ? 'font-scripture italic text-sm leading-[1.55] font-medium text-center'
-        : 'font-scripture italic text-lg sm:text-[21px] leading-[1.6] font-medium text-center';
+    : isVideoOverlayFullscreen
+      ? 'font-scripture italic text-lg sm:text-2xl lg:text-[28px] leading-[1.45] font-medium text-center'
+      : isVideoOverlay
+        ? 'font-scripture italic text-xs sm:text-sm leading-[1.45] font-medium text-center'
+        : isPreviewFullscreen
+          ? 'font-scripture italic text-lg sm:text-xl leading-[1.6] font-medium text-center'
+          : isTooltip
+            ? 'font-scripture italic text-sm leading-[1.55] font-medium text-center'
+            : 'font-scripture italic text-lg sm:text-[21px] leading-[1.6] font-medium text-center';
 
   const multiVerseClass = isFullscreen
     ? 'font-scripture text-xl sm:text-3xl lg:text-[34px] leading-[1.55] font-medium text-left'
-    : isPreviewFullscreen
-      ? 'font-scripture text-base sm:text-lg leading-[1.55] font-medium text-left'
-      : isTooltip
-        ? 'font-scripture text-[13px] leading-[1.5] font-medium text-left'
-        : 'font-scripture text-base sm:text-lg leading-[1.58] font-medium text-left';
+    : isVideoOverlayFullscreen
+      ? 'font-scripture text-base sm:text-xl lg:text-2xl leading-[1.45] font-medium text-left'
+      : isVideoOverlay
+        ? 'font-scripture text-xs sm:text-[13px] leading-[1.42] font-medium text-left'
+        : isPreviewFullscreen
+          ? 'font-scripture text-base sm:text-lg leading-[1.55] font-medium text-left'
+          : isTooltip
+            ? 'font-scripture text-[13px] leading-[1.5] font-medium text-left'
+            : 'font-scripture text-base sm:text-lg leading-[1.58] font-medium text-left';
 
   const supClass = isFullscreen
     ? 'font-sans text-sm sm:text-lg font-extrabold mr-2 select-none'
-    : isTooltip
-      ? 'font-sans text-[10px] font-extrabold mr-1.5 select-none'
-      : 'font-sans text-xs sm:text-sm font-extrabold mr-1.5 select-none';
+    : isVideoOverlayFullscreen
+      ? 'font-sans text-xs sm:text-sm font-extrabold mr-1.5 select-none'
+      : isVideoOverlay || isTooltip
+        ? 'font-sans text-[10px] font-extrabold mr-1 select-none'
+        : 'font-sans text-xs sm:text-sm font-extrabold mr-1.5 select-none';
 
   return (
-    <div className={`w-full ${containerPadding} space-y-3`} style={cardStyle}>
+    <div className={`w-full ${containerPadding} ${isAnyVideoOverlay ? 'space-y-1.5' : 'space-y-3'}`} style={cardStyle}>
       {/* Top Reference Pill — matching MultiBibleCard & Daily Verse */}
       {reference && (
         <div className={`flex items-center ${isSingleQuote ? 'justify-center' : 'justify-between'} gap-2 flex-wrap`}>

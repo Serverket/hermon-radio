@@ -1,3 +1,18 @@
+const DEVICE_ID_KEY = 'hermon-admin-device-id';
+
+export function getOverlayDeviceId() {
+  try {
+    let existing = sessionStorage.getItem(DEVICE_ID_KEY);
+    if (!existing) {
+      existing = `dev-${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(DEVICE_ID_KEY, existing);
+    }
+    return existing;
+  } catch {
+    return 'dev-web';
+  }
+}
+
 export function subscribeOverlay(baseUrl, onData) {
   if (!baseUrl) return () => { };
   const cleanUrl = baseUrl.replace(/\/$/, '');
@@ -21,12 +36,12 @@ export function subscribeOverlay(baseUrl, onData) {
   // This ensures everyone gets updates eventually, even on restrictive networks.
   const intervalId = setInterval(async () => {
     try {
-      const res = await fetch(`${cleanUrl}/overlay`);
+      const res = await fetch(`${cleanUrl}/overlay`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         onData(data);
       }
-    } catch (e) {
+    } catch {
       // Silent fail on polling error to avoid log spam
     }
   }, 3000);
@@ -47,6 +62,13 @@ async function fetchWithTimeout(url, options = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function getOverlay(baseUrl) {
+  const url = `${baseUrl.replace(/\/$/, '')}/overlay`;
+  const res = await fetchWithTimeout(url, { method: 'GET', cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to fetch overlay');
+  return res.json();
 }
 
 export async function authCheck(baseUrl, creds) {
@@ -70,5 +92,34 @@ export async function putOverlay(baseUrl, creds, payload) {
   const res = await fetchWithTimeout(url, { method: 'PUT', headers, body: JSON.stringify(payload) });
   if (res.status === 401 || res.status === 403) throw new Error('unauthorized');
   if (!res.ok) throw new Error('Failed to update overlay');
+  return res.json();
+}
+
+export async function postOverlayAction(baseUrl, creds, action, payload = {}) {
+  const url = `${baseUrl.replace(/\/$/, '')}/overlay/action`;
+  const headers = { 'Content-Type': 'application/json' };
+  if (creds?.user && creds?.pass) {
+    headers['Authorization'] = 'Basic ' + btoa(`${creds.user}:${creds.pass}`);
+  }
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action,
+      payload,
+      deviceId: getOverlayDeviceId(),
+    }),
+  });
+  if (res.status === 401 || res.status === 403) throw new Error('unauthorized');
+  if (!res.ok) {
+    let msg = 'Failed to update overlay';
+    try {
+      const errBody = await res.json();
+      if (errBody?.error) msg = errBody.error;
+    } catch {
+      // Ignore parse error
+    }
+    throw new Error(msg);
+  }
   return res.json();
 }

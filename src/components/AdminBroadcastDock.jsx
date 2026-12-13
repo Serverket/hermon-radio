@@ -15,10 +15,13 @@ import {
   StopIcon,
   GripIcon,
   DockEdgeIcon,
+  LayersIcon,
 } from './Icons';
 import { DEFAULT_OVERLAY } from '../utils/overlayDefaults';
 import { hasScriptureHeaderLine, isBibleOverlayText } from '../utils/biblePassage';
+import { isVideoOverlayType, resolveVdoPair } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
+import LiveBroadcastBar from './LiveBroadcastBar';
 
 const DOCK_EDGE_KEY = 'hermon_admin_dock_edge';
 const VALID_EDGES = ['top', 'bottom', 'left', 'right'];
@@ -40,10 +43,6 @@ const SOURCE_OPTIONS = [
   { id: 'youtube', label: 'YouTube', icon: YouTubeIcon },
   { id: 'vdoninja', label: 'En Vivo', icon: VideoCamIcon },
 ];
-
-const DEFAULT_VDO_PUSH =
-  'https://vdo.ninja/?webcam&quality=1&stereo=1&autostart&device=1&muted&codec=vp9&push=radiohermon_live';
-const DEFAULT_VDO_VIEW = 'https://vdo.ninja/?view=radiohermon_live&autoplay=1';
 
 function readStoredEdge() {
   try {
@@ -182,11 +181,11 @@ const AdminBroadcastDock = ({
   setAdminPassInput,
   adminMinimized,
   setAdminMinimized,
-  isTransmitting,
-  setIsTransmitting,
-  overlay,
-  setOverlay,
-  saveOverlay,
+  liveOverlay,
+  draftOverlay,
+  setDraftOverlay,
+  dispatchOverlayAction,
+  overlayBusy = false,
   cameraTabOpen,
   setCameraTabOpen,
   externalMode,
@@ -204,6 +203,7 @@ const AdminBroadcastDock = ({
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [previewEdge, setPreviewEdge] = useState(edge);
   const [honeypot, setHoneypot] = useState('');
+  const [textDisplayMode, setTextDisplayMode] = useState('over_video');
   const dockRef = useRef(null);
   const honeypotRef = useRef(null);
   const dragRef = useRef({
@@ -354,9 +354,21 @@ const AdminBroadcastDock = ({
   const isVertical = edge === 'left' || edge === 'right';
   const isVerticalRail = isVertical && adminMinimized;
   const { baseClass, style: containerPosStyle } = getEdgeContainerLayout(edge);
-  const updateFields = (fields) => setOverlay((o) => ({ ...o, ...fields }));
+  const vdoPair = resolveVdoPair(customVdoLink);
+  const isLiveOnAir = Boolean(
+    liveOverlay?.visible &&
+      (liveOverlay.type === 'text' ? liveOverlay.text?.trim() : liveOverlay.url?.trim())
+  );
+  const hasLiveVideo = Boolean(
+    liveOverlay?.visible && isVideoOverlayType(liveOverlay?.type) && liveOverlay?.url?.trim()
+  );
+  const isThisVdoLive = Boolean(
+    liveOverlay?.visible && liveOverlay?.type === 'vdoninja' && liveOverlay?.url === vdoPair.viewUrl
+  );
+
+  const updateFields = (fields) => setDraftOverlay((o) => ({ ...o, ...fields }));
   const updatePlainTextFields = (fields) =>
-    setOverlay((o) => ({
+    setDraftOverlay((o) => ({
       ...o,
       ...fields,
       // Editing text directly in the broadcast dock is a plain announcement unless
@@ -364,15 +376,15 @@ const AdminBroadcastDock = ({
       ...(fields.text !== undefined && !hasScriptureHeaderLine(fields.text) ? { title: '' } : {}),
     }));
   const selectSourceType = (nextType) => {
-    setOverlay((o) => {
+    setDraftOverlay((o) => {
       if (nextType === 'text' && o.type !== 'text') {
         const hadStaleBible = isBibleOverlayText(o.text, o.title);
-        if (hadStaleBible && (!o.visible || !hasScriptureHeaderLine(o.text))) {
+        if (hadStaleBible && !hasScriptureHeaderLine(o.text)) {
           return {
             ...o,
             type: 'text',
             title: '',
-            text: o.visible && o.text ? o.text : '',
+            text: o.text || '',
             bgColor: DEFAULT_OVERLAY.bgColor,
             textColor: DEFAULT_OVERLAY.textColor,
           };
@@ -395,12 +407,26 @@ const AdminBroadcastDock = ({
     );
 
   const resetOverlay = async () => {
-    const fresh = { ...DEFAULT_OVERLAY };
-    const saved = await saveOverlay(fresh);
+    const saved = await dispatchOverlayAction('stop_all', {}, 'Transmisión detenida');
     if (saved) {
-      setOverlay(saved);
-      setIsTransmitting(false);
+      setDraftOverlay((o) => ({
+        ...DEFAULT_OVERLAY,
+        visible: true,
+        type: o.type,
+      }));
     }
+  };
+
+  const closeAdminDock = () => {
+    setCameraTabOpen(false);
+    setExternalMode(false);
+    if (cameraWindow.current) {
+      cameraWindow.current.close();
+      cameraWindow.current = null;
+    }
+    setAdminOpen(false);
+    setAdminAuthed(false);
+    setAdminMinimized(false);
   };
 
   const renderEnterAnim = () => {
@@ -413,6 +439,37 @@ const AdminBroadcastDock = ({
 
   const renderDockContent = () => (
     <div className="space-y-4">
+      {/* Live Synchronized Status & Recent Sources Bar (PC 1 <-> PC 2) */}
+      <LiveBroadcastBar
+        liveOverlay={liveOverlay}
+        busy={overlayBusy}
+        isVertical={isVertical}
+        onToggleVisible={(visible) =>
+          dispatchOverlayAction('set_visibility', { visible }, visible ? 'Transmisión reanudada' : 'Transmisión en pausa')
+        }
+        onTogglePosition={(position) =>
+          dispatchOverlayAction(
+            'set_position',
+            { position },
+            position === 'fullscreen' ? 'Modo pantalla completa' : 'Modo integrado'
+          )
+        }
+        onClearCaption={() => dispatchOverlayAction('clear_text', {}, 'Texto quitado del video')}
+        onRestorePrevious={() =>
+          dispatchOverlayAction(
+            'restore_previous',
+            {},
+            `Volviendo a ${liveOverlay?.previousSource?.label || 'origen anterior'}`
+          )
+        }
+        onRestoreRecent={(id) => {
+          const target = liveOverlay?.recentSources?.find((item) => item.id === id);
+          dispatchOverlayAction('restore_recent', { id }, target ? `Al aire: ${target.label}` : 'Fuente restaurada');
+        }}
+        onRemoveRecent={(id) => dispatchOverlayAction('remove_recent', { id }, '')}
+        onStopAll={() => dispatchOverlayAction('stop_all', {}, 'Transmisión detenida')}
+      />
+
       {/* Row 1: Source Type + Display Position + Fit */}
       <div className={isVertical ? 'space-y-2.5' : 'flex flex-wrap items-center gap-3'}>
         <div
@@ -429,7 +486,7 @@ const AdminBroadcastDock = ({
                 title={opt.label}
                 onClick={() => selectSourceType(opt.id)}
                 className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                  overlay.type === opt.id
+                  draftOverlay.type === opt.id
                     ? 'btn-opal-gold'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/5'
                 }`}
@@ -443,9 +500,13 @@ const AdminBroadcastDock = ({
 
         {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
 
-        <OverlayPositionControls value={overlay.position} onChange={(position) => updateFields({ position })} isVertical={isVertical} />
+        <OverlayPositionControls
+          value={draftOverlay.position}
+          onChange={(position) => updateFields({ position })}
+          isVertical={isVertical}
+        />
 
-        {overlay.type === 'image' && (
+        {draftOverlay.type === 'image' && (
           <>
             {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
             <div
@@ -455,9 +516,9 @@ const AdminBroadcastDock = ({
             >
               <button
                 type="button"
-                onClick={() => setOverlay((o) => ({ ...o, fit: 'contain' }))}
+                onClick={() => setDraftOverlay((o) => ({ ...o, fit: 'contain' }))}
                 className={`px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                  overlay.fit === 'contain'
+                  draftOverlay.fit === 'contain'
                     ? 'pill-gold-soft'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-white/30 dark:hover:bg-white/5'
                 }`}
@@ -466,9 +527,9 @@ const AdminBroadcastDock = ({
               </button>
               <button
                 type="button"
-                onClick={() => setOverlay((o) => ({ ...o, fit: 'cover' }))}
+                onClick={() => setDraftOverlay((o) => ({ ...o, fit: 'cover' }))}
                 className={`px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                  overlay.fit === 'cover'
+                  draftOverlay.fit === 'cover'
                     ? 'pill-gold-soft'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-white/30 dark:hover:bg-white/5'
                 }`}
@@ -482,11 +543,49 @@ const AdminBroadcastDock = ({
 
       {/* Content Inputs */}
       <div className="space-y-3">
-        {overlay.type === 'text' && (
-          <OverlayTextFields value={overlay} onChange={updatePlainTextFields} />
+        {draftOverlay.type === 'text' && (
+          <div className="space-y-3">
+            <OverlayTextFields value={draftOverlay} onChange={updatePlainTextFields} />
+            {hasLiveVideo && (
+              <div className="glass-inner rounded-2xl p-2.5 space-y-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                  <LayersIcon className="w-3.5 h-3.5" />
+                  Video activo al aire: elige cómo mostrar este texto
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5" role="group" aria-label="Modo respecto al video">
+                  <button
+                    type="button"
+                    aria-pressed={textDisplayMode === 'over_video'}
+                    onClick={() => setTextDisplayMode('over_video')}
+                    className={`px-3 py-2 rounded-xl text-left text-xs font-bold transition-all ${
+                      textDisplayMode === 'over_video'
+                        ? 'pill-gold-soft ring-1 ring-amber-400/50'
+                        : 'glass-pill text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Sobre el video
+                    <span className="block text-[10px] font-medium opacity-80">Sin cortar el stream</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={textDisplayMode === 'replace'}
+                    onClick={() => setTextDisplayMode('replace')}
+                    className={`px-3 py-2 rounded-xl text-left text-xs font-bold transition-all ${
+                      textDisplayMode === 'replace'
+                        ? 'pill-gold-soft ring-1 ring-amber-400/50'
+                        : 'glass-pill text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Reemplazar pantalla
+                    <span className="block text-[10px] font-medium opacity-80">Guarda el video para volver</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
-        {overlay.type === 'image' && (
+        {draftOverlay.type === 'image' && (
           <div className={`grid grid-cols-1 gap-3 ${!isVertical ? 'lg:grid-cols-2' : ''}`}>
             <div>
               <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
@@ -495,16 +594,16 @@ const AdminBroadcastDock = ({
               </label>
               <input
                 type="text"
-                value={overlay.url}
+                value={draftOverlay.url}
                 onChange={(e) => {
                   const val = e.target.value;
                   let newType = 'image';
                   if (val.includes('vdo.ninja') || val.includes('obs.ninja')) newType = 'vdoninja';
                   if (val.includes('youtube.com') || val.includes('youtu.be')) newType = 'youtube';
                   if (newType !== 'image') {
-                    setOverlay((o) => ({ ...o, type: newType, url: val }));
+                    setDraftOverlay((o) => ({ ...o, type: newType, url: val }));
                   } else {
-                    setOverlay((o) => ({ ...o, url: val }));
+                    setDraftOverlay((o) => ({ ...o, url: val }));
                   }
                 }}
                 placeholder="https://ejemplo.com/imagen.jpg"
@@ -519,8 +618,8 @@ const AdminBroadcastDock = ({
               </label>
               <input
                 type="text"
-                value={overlay.text || ''}
-                onChange={(e) => setOverlay((o) => ({ ...o, text: e.target.value }))}
+                value={draftOverlay.text || ''}
+                onChange={(e) => setDraftOverlay((o) => ({ ...o, text: e.target.value }))}
                 placeholder="Texto sobre la imagen..."
                 className="w-full glass-inner px-3.5 py-2.5 rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
@@ -528,7 +627,7 @@ const AdminBroadcastDock = ({
 
             <div className={!isVertical ? 'lg:col-span-2' : ''}>
               <OverlayColorControls
-                value={overlay}
+                value={draftOverlay}
                 onChange={updateFields}
                 bgTip="Color de fondo del texto sobre la imagen."
                 textTip="Color del texto sobre la imagen."
@@ -537,167 +636,164 @@ const AdminBroadcastDock = ({
           </div>
         )}
 
-        {overlay.type === 'vdoninja' && (
-          <div className="space-y-3">
-            <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Transmisión en Vivo (VDO.ninja)
-              <InfoTip text="Controles detallados para la transmisión en vivo." />
-            </label>
+        {/* Kept mounted (hidden via CSS when on another tab) so local VDO.ninja camera push never drops */}
+        <div className={draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
+          <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Transmisión en Vivo (VDO.ninja)
+            <InfoTip text="Activa la cámara en esta PC. Otros dispositivos con tu cuenta podrán controlar overlays y volver a este video sin cortarlo." />
+          </label>
 
-            {!cameraTabOpen ? (
-              <button
-                type="button"
-                onClick={() => setCameraTabOpen(true)}
-                className="btn-opal-gold w-full flex flex-col items-center justify-center py-6 rounded-2xl transition-transform hover:scale-[1.01] focus:outline-none focus:ring-2 focus:ring-amber-400"
-              >
-                <VideoCamIcon className="w-8 h-8 mb-1.5" />
-                <span className="font-bold text-sm">Activar Cámara</span>
-              </button>
-            ) : (
-              <div className="relative w-full aspect-video max-h-56 md:max-h-72 rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/70 dark:border-white/15 shadow-xl">
-                <div className="absolute top-2.5 right-2.5 z-20">
-                  {externalMode ? (
+          {!cameraTabOpen ? (
+            <button
+              type="button"
+              onClick={() => setCameraTabOpen(true)}
+              className="btn-opal-gold w-full flex flex-col items-center justify-center py-6 rounded-2xl transition-transform hover:scale-[1.01] focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <VideoCamIcon className="w-8 h-8 mb-1.5" />
+              <span className="font-bold text-sm">Activar Cámara</span>
+            </button>
+          ) : (
+            <div className="relative w-full aspect-video max-h-56 md:max-h-72 rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/70 dark:border-white/15 shadow-xl">
+              <div className="absolute top-2.5 right-2.5 z-20">
+                {externalMode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExternalMode(false);
+                      if (cameraWindow.current) {
+                        cameraWindow.current.close();
+                        cameraWindow.current = null;
+                      }
+                    }}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-500/90 hover:bg-amber-600 text-white flex items-center justify-center shadow-lg backdrop-blur-md"
+                    title="Recuperar iframe local"
+                  >
+                    <InlineModeIcon className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      cameraWindow.current = window.open(vdoPair.pushUrl, '_blank');
+                      setExternalMode(true);
+                    }}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-black/80 border border-white/25 text-white flex items-center justify-center shadow-lg backdrop-blur-md"
+                    title="Delegar a otra pestaña"
+                  >
+                    <ExternalLinkIcon />
+                  </button>
+                )}
+              </div>
+
+              {externalMode ? (
+                <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-6 text-center text-slate-300 bg-slate-900">
+                  <h3 className="text-sm font-bold text-white mb-1">Cámara Delegada</h3>
+                  <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+                    Estás emitiendo desde otra pestaña para evitar conflictos de recursos locales.
+                  </p>
+                </div>
+              ) : (
+                <iframe
+                  src={vdoPair.pushUrl}
+                  allow="camera; microphone; autoplay; fullscreen"
+                  className="w-full h-full object-cover border-none"
+                  title="VDO.ninja Camera Preview"
+                />
+              )}
+
+              {!controlsMinimized ? (
+                <div
+                  className={`glass-shell-dark absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center justify-center rounded-full shadow-2xl z-10 ${
+                    isVertical ? 'gap-1.5 px-2.5 py-1.5' : 'gap-2 px-3 py-2'
+                  }`}
+                >
+                  {isThisVdoLive ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setExternalMode(false);
-                        if (cameraWindow.current) {
-                          cameraWindow.current.close();
-                          cameraWindow.current = null;
-                        }
-                      }}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-500/90 hover:bg-amber-600 text-white flex items-center justify-center shadow-lg backdrop-blur-md"
-                      title="Recuperar iframe local"
+                      disabled={overlayBusy}
+                      onClick={() => dispatchOverlayAction('set_visibility', { visible: false }, 'Transmisión en pausa')}
+                      className="px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                      title="Pausar Transmisión"
                     >
-                      <InlineModeIcon className="w-4 h-4" />
+                      Pausar
                     </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        const url = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_PUSH;
-                        cameraWindow.current = window.open(url, '_blank');
-                        setExternalMode(true);
-                      }}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-black/80 border border-white/25 text-white flex items-center justify-center shadow-lg backdrop-blur-md"
-                      title="Delegar a otra pestaña"
+                      disabled={overlayBusy}
+                      onClick={() =>
+                        dispatchOverlayAction(
+                          'publish_media',
+                          {
+                            type: 'vdoninja',
+                            url: vdoPair.viewUrl,
+                            position: draftOverlay.position,
+                            visible: true,
+                          },
+                          'Video en vivo al aire'
+                        )
+                      }
+                      className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                      title="Transmitir En Vivo"
                     >
-                      <ExternalLinkIcon />
+                      Transmitir
                     </button>
                   )}
-                </div>
 
-                {externalMode ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-6 text-center text-slate-300 bg-slate-900">
-                    <h3 className="text-sm font-bold text-white mb-1">Cámara Delegada</h3>
-                    <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                      Estás emitiendo desde otra pestaña para evitar conflictos de recursos locales.
-                    </p>
-                  </div>
-                ) : (
-                  <iframe
-                    src={customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_PUSH}
-                    allow="camera; microphone; autoplay; fullscreen"
-                    className="w-full h-full object-cover border-none"
-                    title="VDO.ninja Camera Preview"
-                  />
-                )}
-
-                {!controlsMinimized ? (
-                  <div
-                    className={`glass-shell-dark absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center justify-center rounded-full shadow-2xl z-10 ${
-                      isVertical ? 'gap-1.5 px-2.5 py-1.5' : 'gap-2 px-3 py-2'
-                    }`}
-                  >
-                    {isTransmitting ? (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const saved = await saveOverlay({ ...overlay, visible: false });
-                          if (saved) {
-                            setOverlay(saved);
-                            setIsTransmitting(false);
-                          }
-                        }}
-                        className="px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold whitespace-nowrap"
-                        title="Pausar Transmisión"
-                      >
-                        Pausar
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const liveViewUrl = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_VIEW;
-                          const saved = await saveOverlay({ ...overlay, type: 'vdoninja', url: liveViewUrl, visible: true });
-                          if (saved) {
-                            setOverlay(saved);
-                            setIsTransmitting(true);
-                          }
-                        }}
-                        className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold whitespace-nowrap"
-                        title="Transmitir En Vivo"
-                      >
-                        Transmitir
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setCameraTabOpen(false);
-                        setExternalMode(false);
-                        if (cameraWindow.current) {
-                          cameraWindow.current.close();
-                          cameraWindow.current = null;
-                        }
-                        const saved = await saveOverlay({ ...overlay, visible: false });
-                        if (saved) {
-                          setOverlay(saved);
-                          setIsTransmitting(false);
-                        }
-                      }}
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow flex-shrink-0"
-                      title="Cerrar Cámara"
-                    >
-                      <StopIcon />
-                    </button>
-
-                    <div className="w-px h-5 bg-white/20" />
-
-                    <button
-                      type="button"
-                      onClick={() => setControlsMinimized(true)}
-                      className="w-7 h-7 rounded-full text-white/75 hover:text-white flex items-center justify-center flex-shrink-0"
-                      title="Minimizar Controles"
-                    >
-                      <ChevronDownIcon />
-                    </button>
-                  </div>
-                ) : (
                   <button
                     type="button"
-                    onClick={() => setControlsMinimized(false)}
-                    className="glass-shell-dark absolute bottom-3 right-3 w-9 h-9 rounded-full text-white flex items-center justify-center shadow-lg z-10 rotate-180"
-                    title="Restaurar Controles"
+                    disabled={overlayBusy}
+                    onClick={async () => {
+                      setCameraTabOpen(false);
+                      setExternalMode(false);
+                      if (cameraWindow.current) {
+                        cameraWindow.current.close();
+                        cameraWindow.current = null;
+                      }
+                      if (isThisVdoLive) {
+                        await dispatchOverlayAction('set_visibility', { visible: false }, 'Cámara cerrada');
+                      }
+                    }}
+                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow flex-shrink-0 disabled:opacity-50"
+                    title="Cerrar Cámara"
+                  >
+                    <StopIcon />
+                  </button>
+
+                  <div className="w-px h-5 bg-white/20" />
+
+                  <button
+                    type="button"
+                    onClick={() => setControlsMinimized(true)}
+                    className="w-7 h-7 rounded-full text-white/75 hover:text-white flex items-center justify-center flex-shrink-0"
+                    title="Minimizar Controles"
                   >
                     <ChevronDownIcon />
                   </button>
-                )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setControlsMinimized(false)}
+                  className="glass-shell-dark absolute bottom-3 right-3 w-9 h-9 rounded-full text-white flex items-center justify-center shadow-lg z-10 rotate-180"
+                  title="Restaurar Controles"
+                >
+                  <ChevronDownIcon />
+                </button>
+              )}
 
-                {isTransmitting && (
-                  <div className="absolute top-2.5 left-2.5 bg-red-600/95 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-xl shadow flex items-center gap-1.5 z-10">
-                    <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                    AL AIRE
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              {isThisVdoLive && (
+                <div className="absolute top-2.5 left-2.5 bg-red-600/95 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-xl shadow flex items-center gap-1.5 z-10">
+                  <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                  AL AIRE
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
-        {overlay.type === 'youtube' && (
+        {draftOverlay.type === 'youtube' && (
           <div>
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
               URL de YouTube
@@ -705,8 +801,8 @@ const AdminBroadcastDock = ({
             </label>
             <input
               type="text"
-              value={overlay.url}
-              onChange={(e) => setOverlay((o) => ({ ...o, url: e.target.value }))}
+              value={draftOverlay.url}
+              onChange={(e) => setDraftOverlay((o) => ({ ...o, url: e.target.value }))}
               placeholder="https://youtu.be/..."
               className="w-full glass-inner px-3.5 py-2.5 rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
@@ -715,7 +811,7 @@ const AdminBroadcastDock = ({
       </div>
 
       {/* Actions Footer */}
-      {overlay.type === 'vdoninja' ? (
+      {draftOverlay.type === 'vdoninja' ? (
         <details className="group glass-inner rounded-2xl overflow-hidden">
           <summary className="flex items-center justify-between gap-2 p-3 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200 select-none">
             <span>Controles Manuales (Link VDO.ninja / Visible / Transmitir)</span>
@@ -733,48 +829,50 @@ const AdminBroadcastDock = ({
                 value={customVdoLink}
                 onChange={(e) => {
                   setCustomVdoLink(e.target.value);
-                  setOverlay((o) => ({ ...o, url: e.target.value }));
+                  setDraftOverlay((o) => ({ ...o, url: e.target.value }));
                 }}
-                placeholder="https://vdo.ninja/..."
+                placeholder="https://vdo.ninja/?view=... o ?push=..."
                 className="mt-1 w-full glass-inner px-3 py-2 rounded-xl text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
+              {customVdoLink.trim() && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                  Oyentes verán: <span className="font-mono">{vdoPair.viewUrl}</span>
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2 items-center justify-between pt-2 border-t border-slate-200/70 dark:border-white/10">
               <VisibleSwitch
-                checked={overlay.visible}
-                onToggle={() => {
-                  let finalUrl = overlay.url;
-                  if (!finalUrl || finalUrl.trim() === '') {
-                    finalUrl = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_VIEW;
-                  }
-                  setOverlay((o) => ({ ...o, visible: !o.visible, url: finalUrl }));
-                }}
+                checked={draftOverlay.visible !== false}
+                onToggle={() => setDraftOverlay((o) => ({ ...o, visible: o.visible === false }))}
               />
 
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={overlayBusy}
                   onClick={resetOverlay}
-                  className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5"
-                  title="Limpiar"
+                  className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  title="Detener transmisión"
                 >
-                  <TrashIcon /> Limpiar
+                  <TrashIcon /> Detener
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    let finalUrl = overlay.url;
-                    if (!finalUrl || finalUrl.trim() === '') {
-                      finalUrl = customVdoLink.trim() !== '' ? customVdoLink.trim() : DEFAULT_VDO_VIEW;
-                    }
-                    const saved = await saveOverlay({ ...overlay, url: finalUrl });
-                    if (saved) {
-                      setOverlay(saved);
-                      setIsTransmitting(Boolean(saved.visible));
-                    }
-                  }}
-                  className="btn-opal-gold px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5"
+                  disabled={overlayBusy}
+                  onClick={() =>
+                    dispatchOverlayAction(
+                      'publish_media',
+                      {
+                        type: 'vdoninja',
+                        url: vdoPair.viewUrl,
+                        position: draftOverlay.position,
+                        visible: draftOverlay.visible !== false,
+                      },
+                      'Video en vivo actualizado'
+                    )
+                  }
+                  className="btn-opal-gold px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <SendIcon /> Transmitir
                 </button>
@@ -785,30 +883,58 @@ const AdminBroadcastDock = ({
       ) : (
         <div className="flex flex-wrap gap-2.5 items-center justify-between pt-3 border-t border-slate-200/70 dark:border-white/10">
           <VisibleSwitch
-            checked={overlay.visible}
-            onToggle={() => setOverlay((o) => ({ ...o, visible: !o.visible }))}
+            checked={draftOverlay.visible !== false}
+            onToggle={() => setDraftOverlay((o) => ({ ...o, visible: o.visible === false }))}
           />
 
           <div className="flex gap-2">
             <button
               type="button"
+              disabled={overlayBusy}
               onClick={resetOverlay}
-              className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5"
-              title="Limpiar"
+              className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              title="Detener transmisión"
             >
-              <TrashIcon /> Limpiar
+              <TrashIcon /> Detener
             </button>
             <button
               type="button"
+              disabled={overlayBusy}
               onClick={async () => {
-                const payload =
-                  overlay.type === 'text' && !overlay.text?.trim()
-                    ? { ...overlay, title: '' }
-                    : overlay;
-                const saved = await saveOverlay(payload);
-                if (saved) setOverlay(saved);
+                if (draftOverlay.type === 'text') {
+                  const isOverVideo = hasLiveVideo && textDisplayMode === 'over_video';
+                  await dispatchOverlayAction(
+                    'publish_text',
+                    {
+                      text: draftOverlay.text,
+                      title: draftOverlay.text?.trim() ? draftOverlay.title : '',
+                      bgColor: draftOverlay.bgColor,
+                      textColor: draftOverlay.textColor,
+                      position: draftOverlay.position,
+                      visible: draftOverlay.visible !== false,
+                      displayMode: isOverVideo ? 'over_video' : 'replace',
+                    },
+                    isOverVideo ? 'Texto mostrado sobre el video' : 'Comunicado al aire'
+                  );
+                } else {
+                  await dispatchOverlayAction(
+                    'publish_media',
+                    {
+                      type: draftOverlay.type,
+                      url: draftOverlay.url,
+                      position: draftOverlay.position,
+                      fit: draftOverlay.fit,
+                      title: draftOverlay.title,
+                      text: draftOverlay.type === 'image' ? draftOverlay.text : '',
+                      bgColor: draftOverlay.bgColor,
+                      textColor: draftOverlay.textColor,
+                      visible: draftOverlay.visible !== false,
+                    },
+                    'Transmisión actualizada'
+                  );
+                }
               }}
-              className="btn-opal-gold px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5"
+              className="btn-opal-gold px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               <SendIcon /> Transmitir
             </button>
@@ -880,7 +1006,7 @@ const AdminBroadcastDock = ({
                 : undefined,
           }}
         >
-          {isVerticalRail ? (
+          {isVerticalRail && (
             /* Compact vertical rail when minimized on Left/Right edge (mirroring jdriveroweb vertical pill) */
             <div onPointerDown={handleHeaderPointerDown} className="flex flex-col items-center gap-2 w-full">
               <button
@@ -905,7 +1031,7 @@ const AdminBroadcastDock = ({
                   alt="Logo Radio Hermón"
                   className="w-9 h-9 rounded-full border-2 border-white dark:border-amber-400/50 shadow-sm object-cover group-hover:scale-105 transition-transform"
                 />
-                {isTransmitting && (
+                {isLiveOnAir && (
                   <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 animate-pulse" />
                 )}
               </button>
@@ -915,7 +1041,7 @@ const AdminBroadcastDock = ({
               {adminAuthed &&
                 SOURCE_OPTIONS.map((opt) => {
                   const IconComp = opt.icon;
-                  const active = overlay.type === opt.id;
+                  const active = draftOverlay.type === opt.id;
                   return (
                     <button
                       key={opt.id}
@@ -964,11 +1090,7 @@ const AdminBroadcastDock = ({
 
               <button
                 type="button"
-                onClick={() => {
-                  setAdminOpen(false);
-                  setAdminAuthed(false);
-                  setAdminMinimized(false);
-                }}
+                onClick={closeAdminDock}
                 className="w-9 h-9 rounded-xl glass-pill flex items-center justify-center text-slate-600 dark:text-slate-200"
                 aria-label="Cerrar"
                 title="Cerrar"
@@ -976,150 +1098,144 @@ const AdminBroadcastDock = ({
                 <CloseIcon className="w-4 h-4" />
               </button>
             </div>
-          ) : (
-            /* Full Dock Header + Scrollable Content (Horizontal Top/Bottom OR Vertical Sidebar Left/Right) */
-            <>
-              <div
-                onPointerDown={handleHeaderPointerDown}
-                className="flex-shrink-0 pb-3 border-b border-slate-200/70 dark:border-white/10 cursor-grab active:cursor-grabbing touch-none select-none flex flex-wrap justify-between items-center gap-2.5"
-              >
-                <div className="order-1 flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                  <button
-                    type="button"
-                    data-dock-grip="true"
-                    aria-label="Arrastrar panel de transmisión a otro borde"
-                    title="Arrastra para mover a arriba, abajo, izquierda o derecha (o mantén presionada la cabecera)"
-                    className="w-7 h-7 rounded-xl glass-pill flex items-center justify-center text-slate-500 dark:text-slate-300 cursor-grab active:cursor-grabbing hover-accent-icon flex-shrink-0"
-                  >
-                    <GripIcon className="w-4 h-4" />
-                  </button>
+          )}
 
-                  <img
-                    src="/android-chrome-512x512.png"
-                    alt="Logo Radio Hermón"
-                    className="w-8 h-8 rounded-full border border-white dark:border-amber-400/40 shadow-sm object-cover flex-shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-white leading-tight truncate">
-                      Panel de Transmisión{' '}
-                      <span className="text-xs font-semibold text-slate-400 ml-0.5">v{pkgVersion}</span>
-                    </h3>
-                  </div>
-
-                  {isTransmitting && (
-                    <span className="badge-emerald-live px-2.5 py-0.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      Transmitiendo
-                    </span>
-                  )}
-                </div>
-
-                <div className={isVertical ? 'order-3 w-full' : 'order-3 w-full sm:order-2 sm:w-auto'}>
-                  <EdgeDockSwitcher edge={edge} onSelectEdge={selectEdge} isVertical={isVertical} />
-                </div>
-
-                <div
-                  className={`flex gap-1.5 items-center flex-shrink-0 ${
-                    isVertical ? 'order-2' : 'order-2 sm:order-3'
-                  }`}
+          {/* Full Dock Header + Scrollable Content (always mounted in a stable tree so VDO.ninja camera iframe never reloads) */}
+          <div className={isVerticalRail ? 'hidden' : 'contents'}>
+            <div
+              onPointerDown={handleHeaderPointerDown}
+              className="flex-shrink-0 pb-3 border-b border-slate-200/70 dark:border-white/10 cursor-grab active:cursor-grabbing touch-none select-none flex flex-wrap justify-between items-center gap-2.5"
+            >
+              <div className="order-1 flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                <button
+                  type="button"
+                  data-dock-grip="true"
+                  aria-label="Arrastrar panel de transmisión a otro borde"
+                  title="Arrastra para mover a arriba, abajo, izquierda o derecha (o mantén presionada la cabecera)"
+                  className="w-7 h-7 rounded-xl glass-pill flex items-center justify-center text-slate-500 dark:text-slate-300 cursor-grab active:cursor-grabbing hover-accent-icon flex-shrink-0"
                 >
-                  {renderBibleButton('w-8 h-8')}
-                  <button
-                    type="button"
-                    onClick={() => setAdminMinimized(!adminMinimized)}
-                    className="w-8 h-8 rounded-xl glass-pill flex justify-center items-center text-slate-600 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                    aria-label={adminMinimized ? 'Expandir' : 'Minimizar'}
-                    title={adminMinimized ? 'Expandir' : 'Minimizar'}
-                  >
-                    {adminMinimized ? <ChevronDownIcon /> : <span className="block w-3.5 h-0.5 bg-current rounded-full" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminOpen(false);
-                      setAdminAuthed(false);
-                      setAdminMinimized(false);
-                    }}
-                    className="w-8 h-8 rounded-xl glass-pill flex justify-center items-center text-slate-600 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                    aria-label="Cerrar"
-                    title="Cerrar"
-                  >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
+                  <GripIcon className="w-4 h-4" />
+                </button>
+
+                <img
+                  src="/android-chrome-512x512.png"
+                  alt="Logo Radio Hermón"
+                  className="w-8 h-8 rounded-full border border-white dark:border-amber-400/40 shadow-sm object-cover flex-shrink-0"
+                />
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-white leading-tight truncate">
+                    Panel de Transmisión{' '}
+                    <span className="text-xs font-semibold text-slate-400 ml-0.5">v{pkgVersion}</span>
+                  </h3>
                 </div>
+
+                {isLiveOnAir && (
+                  <span className="badge-emerald-live px-2.5 py-0.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Al Aire
+                  </span>
+                )}
               </div>
 
-              {!adminMinimized && (
-                <div className="flex-1 min-h-0 overflow-y-auto px-2 pt-1 pb-3 space-y-4">
-                  {!adminAuthed ? (
-                    <form
-                      onSubmit={(e) => adminLogin(e, honeypotRef.current?.value || honeypot)}
-                      className={`flex flex-col gap-3 ${!isVertical ? 'sm:flex-row sm:items-end' : ''}`}
-                    >
-                      {/* Offscreen anti-bot honeypot field (ignored by assistive tech & password managers) */}
-                      <div
-                        aria-hidden="true"
-                        className="fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none"
-                      >
-                        <label htmlFor="hp_website">Sitio web</label>
-                        <input
-                          ref={honeypotRef}
-                          id="hp_website"
-                          name="hp_website"
-                          type="text"
-                          value={honeypot}
-                          onChange={(e) => setHoneypot(e.target.value)}
-                          tabIndex={-1}
-                          autoComplete="off"
-                          data-lpignore="true"
-                          data-1p-ignore="true"
-                          data-bwignore="true"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Usuario administrador
-                        </label>
-                        <input
-                          name="username"
-                          type="text"
-                          autoComplete="username"
-                          value={adminUserInput}
-                          onChange={(e) => setAdminUserInput(e.target.value)}
-                          className="mt-1 px-3.5 py-2.5 w-full glass-inner rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          placeholder="Ingrese usuario"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Contraseña
-                        </label>
-                        <input
-                          name="password"
-                          type="password"
-                          autoComplete="current-password"
-                          value={adminPassInput}
-                          onChange={(e) => setAdminPassInput(e.target.value)}
-                          className="mt-1 px-3.5 py-2.5 w-full glass-inner rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          placeholder="Ingrese contraseña"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className={`btn-opal-gold px-6 py-2.5 rounded-xl text-sm font-bold flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-amber-400 ${
-                          isVertical ? 'w-full' : ''
-                        }`}
-                      >
-                        Entrar
-                      </button>
-                    </form>
-                  ) : (
-                    renderDockContent()
-                  )}
-                </div>
+              <div className={isVertical ? 'order-3 w-full' : 'order-3 w-full sm:order-2 sm:w-auto'}>
+                <EdgeDockSwitcher edge={edge} onSelectEdge={selectEdge} isVertical={isVertical} />
+              </div>
+
+              <div
+                className={`flex gap-1.5 items-center flex-shrink-0 ${
+                  isVertical ? 'order-2' : 'order-2 sm:order-3'
+                }`}
+              >
+                {renderBibleButton('w-8 h-8')}
+                <button
+                  type="button"
+                  onClick={() => setAdminMinimized(!adminMinimized)}
+                  className="w-8 h-8 rounded-xl glass-pill flex justify-center items-center text-slate-600 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  aria-label={adminMinimized ? 'Expandir' : 'Minimizar'}
+                  title={adminMinimized ? 'Expandir' : 'Minimizar'}
+                >
+                  {adminMinimized ? <ChevronDownIcon /> : <span className="block w-3.5 h-0.5 bg-current rounded-full" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAdminDock}
+                  className="w-8 h-8 rounded-xl glass-pill flex justify-center items-center text-slate-600 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  aria-label="Cerrar"
+                  title="Cerrar"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className={adminMinimized ? 'hidden' : 'flex-1 min-h-0 overflow-y-auto px-2 pt-1 pb-3 space-y-4'}>
+              {!adminAuthed ? (
+                <form
+                  onSubmit={(e) => adminLogin(e, honeypotRef.current?.value || honeypot)}
+                  className={`flex flex-col gap-3 ${!isVertical ? 'sm:flex-row sm:items-end' : ''}`}
+                >
+                  {/* Offscreen anti-bot honeypot field (ignored by assistive tech & password managers) */}
+                  <div
+                    aria-hidden="true"
+                    className="fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none"
+                  >
+                    <label htmlFor="hp_website">Sitio web</label>
+                    <input
+                      ref={honeypotRef}
+                      id="hp_website"
+                      name="hp_website"
+                      type="text"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Usuario administrador
+                    </label>
+                    <input
+                      name="username"
+                      type="text"
+                      autoComplete="username"
+                      value={adminUserInput}
+                      onChange={(e) => setAdminUserInput(e.target.value)}
+                      className="mt-1 px-3.5 py-2.5 w-full glass-inner rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      placeholder="Ingrese usuario"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Contraseña
+                    </label>
+                    <input
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={adminPassInput}
+                      onChange={(e) => setAdminPassInput(e.target.value)}
+                      className="mt-1 px-3.5 py-2.5 w-full glass-inner rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      placeholder="Ingrese contraseña"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className={`btn-opal-gold px-6 py-2.5 rounded-xl text-sm font-bold flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                      isVertical ? 'w-full' : ''
+                    }`}
+                  >
+                    Entrar
+                  </button>
+                </form>
+              ) : (
+                renderDockContent()
               )}
-            </>
-          )}
+            </div>
+          </div>
         </div>
       </div>
     </>

@@ -105,7 +105,27 @@ export default function LiveVerseClearControl({ broadcast, clearing, onClear, da
 
   if (!broadcast?.isLive || !broadcast?.onClear) return null;
 
-  const modeLabel = broadcast.livePosition === 'fullscreen' ? 'Pantalla completa' : 'Integrado';
+  const isCaptionOverVideo = Boolean(broadcast.isCaptionOverVideo);
+  const willRestoreVideo = Boolean(!isCaptionOverVideo && broadcast.hasRecoverableVideo);
+  const modeLabel = isCaptionOverVideo
+    ? 'Sobre el video'
+    : broadcast.livePosition === 'fullscreen'
+      ? 'Pantalla completa'
+      : 'Integrado';
+  const clearLabel = clearing
+    ? willRestoreVideo
+      ? 'Volviendo…'
+      : 'Quitando…'
+    : willRestoreVideo
+      ? 'Volver al video'
+      : isCaptionOverVideo
+        ? 'Quitar texto'
+        : 'Quitar';
+  const clearAriaLabel = willRestoreVideo
+    ? `Quitar texto y volver a ${broadcast.recoverableLabel || 'el video anterior'}`
+    : isCaptionOverVideo
+      ? 'Quitar versículo superpuesto sobre el video'
+      : 'Quitar texto actual de pantalla';
 
   const handleEnter = () => {
     clearCloseTimer();
@@ -152,10 +172,15 @@ export default function LiveVerseClearControl({ broadcast, clearing, onClear, da
         type="button"
         onClick={handleClearClick}
         disabled={clearing}
-        aria-label="Quitar texto actual de pantalla"
-        className="px-3 text-xs sm:text-sm font-bold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors flex items-center justify-center disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-400"
+        aria-label={clearAriaLabel}
+        title={clearAriaLabel}
+        className={`px-3 text-xs sm:text-sm font-bold transition-colors flex items-center justify-center disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-inset ${
+          willRestoreVideo
+            ? 'text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 focus:ring-amber-400'
+            : 'text-red-600 dark:text-red-400 hover:bg-red-500/10 focus:ring-red-400'
+        }`}
       >
-        {clearing ? 'Quitando…' : 'Quitar'}
+        {clearLabel}
       </button>
 
       {open &&

@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeftIcon, SendIcon } from './Icons';
+import { ChevronLeftIcon, LayersIcon, SendIcon, VideoCamIcon } from './Icons';
 import { OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 import ScriptureOverlayCard from './ScriptureOverlayCard';
 import {
@@ -10,6 +10,7 @@ import {
 } from '../utils/overlayDefaults';
 
 export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyChange }) {
+  const hasActiveVideo = Boolean(broadcast?.hasActiveVideo);
   const [draft, setDraft] = useState(() => {
     const inheritBibleColors = Boolean(broadcast.isBibleStyle);
     return {
@@ -21,6 +22,7 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
         ? resolveHexColor(broadcast.textColor, BIBLE_OVERLAY_DEFAULT_COLORS.textColor)
         : BIBLE_OVERLAY_DEFAULT_COLORS.textColor,
       position: broadcast.position === 'fullscreen' ? 'fullscreen' : 'inline',
+      displayMode: hasActiveVideo ? 'over_video' : 'replace',
     };
   });
   const [publishing, setPublishing] = useState(false);
@@ -68,6 +70,7 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
         bgColor: safeBgColor,
         textColor: safeTextColor,
         position: draft.position,
+        displayMode: hasActiveVideo ? draft.displayMode : 'replace',
       });
       if (!mountedRef.current) return;
       if (published) onBack();
@@ -77,7 +80,8 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
     }
   };
 
-  const isFullscreenPreview = draft.position === 'fullscreen';
+  const isOverVideo = hasActiveVideo && draft.displayMode === 'over_video';
+  const isFullscreenPreview = !isOverVideo && draft.position === 'fullscreen';
 
   return (
     <form
@@ -144,12 +148,67 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Modo de pantalla
-            </span>
-            <OverlayPositionControls value={draft.position} onChange={(position) => updateFields({ position })} />
-          </div>
+          {hasActiveVideo && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <VideoCamIcon className="w-3.5 h-3.5 text-emerald-500" />
+                  Hay video en vivo activo
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {broadcast.activeVideoLabel || 'Transmisión activa'}
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Modo respecto al video activo"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  aria-pressed={draft.displayMode === 'over_video'}
+                  onClick={() => updateFields({ displayMode: 'over_video' })}
+                  className={`p-2.5 rounded-2xl text-left transition-all focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                    draft.displayMode === 'over_video'
+                      ? 'pill-gold-soft ring-1 ring-amber-400/60 shadow-sm'
+                      : 'glass-inner text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                    <LayersIcon className="w-3.5 h-3.5" />
+                    Sobre el video
+                  </div>
+                  <p className="text-[11px] opacity-80 mt-0.5 leading-snug">
+                    Flota sobre el stream sin cortar el video.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={draft.displayMode === 'replace'}
+                  onClick={() => updateFields({ displayMode: 'replace' })}
+                  className={`p-2.5 rounded-2xl text-left transition-all focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                    draft.displayMode === 'replace'
+                      ? 'pill-gold-soft ring-1 ring-amber-400/60 shadow-sm'
+                      : 'glass-inner text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">Reemplazar pantalla</div>
+                  <p className="text-[11px] opacity-80 mt-0.5 leading-snug">
+                    Guarda el video para volver con 1 clic al quitar.
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isOverVideo && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Modo de pantalla
+              </span>
+              <OverlayPositionControls value={draft.position} onChange={(position) => updateFields({ position })} />
+            </div>
+          )}
         </fieldset>
 
         <div className="mt-4 space-y-1.5">
@@ -158,23 +217,35 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
               Vista previa
             </p>
             <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-              {isFullscreenPreview ? 'Pantalla completa' : 'Integrado en reproductor'}
+              {isOverVideo
+                ? 'Flotante sobre el video en vivo'
+                : isFullscreenPreview
+                  ? 'Pantalla completa'
+                  : 'Integrado en reproductor'}
             </span>
           </div>
 
           <div
             className={
-              isFullscreenPreview
-                ? 'rounded-2xl bg-slate-950 border border-white/15 p-4 sm:p-5 shadow-inner flex items-center justify-center'
-                : 'glass-inner rounded-2xl p-2.5'
+              isOverVideo
+                ? 'relative rounded-2xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 border border-white/15 p-3 pt-12 shadow-inner overflow-hidden'
+                : isFullscreenPreview
+                  ? 'rounded-2xl bg-slate-950 border border-white/15 p-4 sm:p-5 shadow-inner flex items-center justify-center'
+                  : 'glass-inner rounded-2xl p-2.5'
             }
           >
+            {isOverVideo && (
+              <span className="absolute top-2.5 left-3 inline-flex items-center gap-1.5 text-[10px] font-extrabold text-white/80 bg-black/50 px-2 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+                Video en vivo
+              </span>
+            )}
             <ScriptureOverlayCard
               text={trimmedText}
               title={bibleTitle}
               bgColor={safeBgColor}
               textColor={safeTextColor}
-              variant={isFullscreenPreview ? 'preview-fullscreen' : 'inline'}
+              variant={isOverVideo ? 'video-overlay' : isFullscreenPreview ? 'preview-fullscreen' : 'inline'}
               forceBible
             />
           </div>

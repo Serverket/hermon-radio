@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import pkg from '../package.json';
-import { subscribeOverlay, putOverlay, authCheck } from './overlayClient';
+import { subscribeOverlay, getOverlay, postOverlayAction, authCheck } from './overlayClient';
 import CustomPlayer from './CustomPlayer';
 import DonationInfo from './DonationInfo';
 import ImageModal from './components/ImageModal';
@@ -14,8 +14,9 @@ import AdminBroadcastDock from './components/AdminBroadcastDock';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
 import ScriptureOverlayCard from './components/ScriptureOverlayCard';
-import { DEFAULT_OVERLAY } from './utils/overlayDefaults';
+import { DEFAULT_OVERLAY, normalizeOverlayState } from './utils/overlayDefaults';
 import { isBibleOverlayText } from './utils/biblePassage';
+import { getOverlayDisplayLabel, isVideoOverlayType } from './utils/vdoUrl';
 import { DEFAULT_POSTER_THEME, extractPosterTheme, applyPosterTheme } from './utils/posterTheme';
 import { getDailyVerse } from './utils/dailyVerse';
 import { copyTextSafe } from './utils/clipboard';
@@ -164,17 +165,18 @@ function App() {
   const [inspectedAd, setInspectedAd] = useState(null);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
 
-  const loadOverlayFromStorage = () => {
+  const loadDraftFromStorage = () => {
     try {
       const saved = localStorage.getItem('hermon-radio-overlay');
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
           ...DEFAULT_OVERLAY,
-          type: parsed.type || DEFAULT_OVERLAY.type,
-          url: parsed.url || DEFAULT_OVERLAY.url,
-          title: parsed.title || DEFAULT_OVERLAY.title,
-          text: parsed.text || DEFAULT_OVERLAY.text,
+          visible: true,
+          type: parsed.type || 'vdoninja',
+          url: parsed.url || '',
+          title: parsed.title || '',
+          text: parsed.text || '',
           bgColor: parsed.bgColor || DEFAULT_OVERLAY.bgColor,
           textColor: parsed.textColor || DEFAULT_OVERLAY.textColor,
           position: parsed.position || DEFAULT_OVERLAY.position,
@@ -182,12 +184,18 @@ function App() {
         };
       }
     } catch (error) {
-      console.warn('Error loading overlay from localStorage:', error);
+      console.warn('Error loading overlay draft from localStorage:', error);
     }
-    return { ...DEFAULT_OVERLAY };
+    return { ...DEFAULT_OVERLAY, visible: true, type: 'vdoninja' };
   };
 
-  const [overlay, setOverlay] = useState(loadOverlayFromStorage);
+  // Live broadcast state (server truth, always synced via SSE/polling even when signed in as admin)
+  const [liveOverlay, setLiveOverlay] = useState(() => normalizeOverlayState(DEFAULT_OVERLAY));
+  // Local admin editor draft (never overwritten by SSE updates from other devices)
+  const [draftOverlay, setDraftOverlay] = useState(loadDraftFromStorage);
+  const [overlayBusy, setOverlayBusy] = useState(false);
+  const [dismissedRevision, setDismissedRevision] = useState(null);
+  const lastLiveMetaRef = useRef({ revision: -1, updatedAt: '' });
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminAuthed, setAdminAuthed] = useState(false);
   const [adminUserInput, setAdminUserInput] = useState('');
@@ -201,7 +209,6 @@ function App() {
   const [customVdoLink, setCustomVdoLink] = useState('');
   const cameraInterval = useRef(null);
   const [cameraTabOpen, setCameraTabOpen] = useState(false);
-  const [isTransmitting, setIsTransmitting] = useState(false);
   const [externalMode, setExternalMode] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(false);
   const [toast, setToast] = useState(null);
@@ -287,29 +294,30 @@ function App() {
     localStorage.setItem('darkMode', newDarkMode.toString());
   };
 
-  const adminAuthedRef = useRef(adminAuthed);
-  useEffect(() => {
-    adminAuthedRef.current = adminAuthed;
-  }, [adminAuthed]);
+  const applyIncomingLiveOverlay = useCallback((rawData, { force = false } = {}) => {
+    const normalized = normalizeOverlayState(rawData);
+    const nextRev = normalized.revision || 0;
+    const nextUpdatedAt = normalized.updated_at || '';
+    const prev = lastLiveMetaRef.current;
+
+    if (!force && prev.revision >= 0) {
+      const isOlderRevision = nextRev < prev.revision && (!nextUpdatedAt || nextUpdatedAt <= prev.updatedAt);
+      const isDuplicate = nextRev === prev.revision && nextUpdatedAt === prev.updatedAt;
+      if (isOlderRevision || isDuplicate) return;
+    }
+
+    lastLiveMetaRef.current = { revision: nextRev, updatedAt: nextUpdatedAt };
+    setLiveOverlay(normalized);
+    setDismissedRevision((curr) => (curr !== null && curr !== nextRev ? null : curr));
+  }, []);
 
   useEffect(() => {
     if (!OVERLAY_BASE_URL) return undefined;
     const stop = subscribeOverlay(OVERLAY_BASE_URL, (data) => {
-      if (adminAuthedRef.current) return;
-
-      const cleanData = { ...data };
-      if (cleanData.url) {
-        if (cleanData.url.includes('vdo.ninja') || cleanData.url.includes('obs.ninja')) {
-          cleanData.type = 'vdoninja';
-        } else if (cleanData.url.includes('youtube.com') || cleanData.url.includes('youtu.be')) {
-          cleanData.type = 'youtube';
-        }
-      }
-
-      setOverlay((prev) => ({ ...prev, ...cleanData }));
+      applyIncomingLiveOverlay(data);
     });
     return stop;
-  }, []);
+  }, [applyIncomingLiveOverlay]);
 
   useEffect(() => {
     if (adminOpen) {
@@ -326,26 +334,35 @@ function App() {
       localStorage.setItem(
         'hermon-radio-overlay',
         JSON.stringify({
-          type: overlay.type,
-          url: overlay.url,
-          title: overlay.title,
-          text: overlay.text,
-          bgColor: overlay.bgColor,
-          textColor: overlay.textColor,
-          position: overlay.position,
-          fit: overlay.fit,
+          type: draftOverlay.type,
+          url: draftOverlay.url,
+          title: draftOverlay.title,
+          text: draftOverlay.text,
+          bgColor: draftOverlay.bgColor,
+          textColor: draftOverlay.textColor,
+          position: draftOverlay.position,
+          fit: draftOverlay.fit,
         })
       );
     } catch (error) {
-      console.warn('Error saving overlay to localStorage:', error);
+      console.warn('Error saving overlay draft to localStorage:', error);
     }
-  }, [overlay.type, overlay.url, overlay.title, overlay.text, overlay.bgColor, overlay.textColor, overlay.position, overlay.fit]);
+  }, [
+    draftOverlay.type,
+    draftOverlay.url,
+    draftOverlay.title,
+    draftOverlay.text,
+    draftOverlay.bgColor,
+    draftOverlay.textColor,
+    draftOverlay.position,
+    draftOverlay.fit,
+  ]);
 
   useEffect(() => {
     setOverlayAnim(false);
     const id = requestAnimationFrame(() => setOverlayAnim(true));
     return () => cancelAnimationFrame(id);
-  }, [overlay.visible, overlay.url, overlay.type, overlay.position, overlay.fit, overlay.text]);
+  }, [liveOverlay.visible, liveOverlay.url, liveOverlay.type, liveOverlay.position, liveOverlay.fit, liveOverlay.text]);
 
   const adminLogin = async (e, trapValue = '') => {
     e?.preventDefault?.();
@@ -369,21 +386,22 @@ function App() {
     const creds = { user: adminUserInput.trim(), pass: adminPassInput };
     try {
       await authCheck(OVERLAY_BASE_URL, creds);
-      adminAuthedRef.current = true;
       setAdminCreds(creds);
       setAdminAuthed(true);
-      setOverlay((prev) => ({
-        ...prev,
-        type: 'vdoninja',
-        ...(prev.type !== 'vdoninja' ? { url: '' } : {}),
-      }));
+      // Immediately fetch latest live state from server without overwriting any active stream
+      try {
+        const latest = await getOverlay(OVERLAY_BASE_URL);
+        applyIncomingLiveOverlay(latest, { force: true });
+      } catch {
+        // SSE/polling will keep liveOverlay synced
+      }
     } catch (err) {
       setAdminAuthed(false);
       showToast(err.message === 'unauthorized' ? 'Credenciales inválidas' : 'No se pudo verificar la sesión. Comprueba la conexión.', 'error');
     }
   };
 
-  const saveOverlay = async (payload) => {
+  const dispatchOverlayAction = async (action, payload = {}, successMessage = 'Transmisión actualizada') => {
     if (!adminAuthed) {
       showToast('Inicia sesión para transmitir', 'error');
       return null;
@@ -393,35 +411,22 @@ function App() {
       return null;
     }
 
-    const cleanPayload = { ...payload };
-    if (cleanPayload.type === 'text') {
-      // Prevent backend URL sniffing from reclassifying a text overlay as video.
-      cleanPayload.url = '';
-    } else {
-      if (typeof cleanPayload.title === 'string' && /^bible(?::|$)/i.test(cleanPayload.title.trim())) {
-        cleanPayload.title = '';
-      }
-      if (cleanPayload.url) {
-        if (cleanPayload.url.includes('vdo.ninja') || cleanPayload.url.includes('obs.ninja')) {
-          cleanPayload.type = 'vdoninja';
-        } else if (cleanPayload.url.includes('youtube.com') || cleanPayload.url.includes('youtu.be')) {
-          cleanPayload.type = 'youtube';
-        }
-      }
-    }
-
+    setOverlayBusy(true);
     try {
-      const saved = await putOverlay(OVERLAY_BASE_URL, adminCreds, cleanPayload);
-      showToast('Transmisión actualizada');
+      const saved = await postOverlayAction(OVERLAY_BASE_URL, adminCreds, action, payload);
+      applyIncomingLiveOverlay(saved, { force: true });
+      if (successMessage) showToast(successMessage);
       return saved;
     } catch (err) {
       if (err.message === 'unauthorized') {
         setAdminAuthed(false);
         showToast('Vuelve a iniciar sesión para transmitir', 'error');
       } else {
-        showToast('Error al actualizar la transmisión', 'error');
+        showToast(err.message || 'Error al actualizar la transmisión', 'error');
       }
       return null;
+    } finally {
+      setOverlayBusy(false);
     }
   };
 
@@ -451,34 +456,41 @@ function App() {
   };
 
   const publishBiblePassage = async (draft) => {
-    const saved = await saveOverlay({
-      ...overlay,
-      ...draft,
-      type: 'text',
-      visible: true,
-      url: '',
-      title: draft.title || 'bible',
-    });
-    if (!saved) return false;
-    setOverlay(saved);
-    setIsTransmitting(false);
-    return true;
+    const isOverVideo = draft.displayMode === 'over_video' && hasActiveLiveVideo;
+    const saved = await dispatchOverlayAction(
+      'publish_text',
+      {
+        ...draft,
+        visible: true,
+        title: draft.title || 'bible',
+        displayMode: isOverVideo ? 'over_video' : 'replace',
+      },
+      isOverVideo ? 'Versículo mostrado sobre el video' : 'Versículo publicado en pantalla'
+    );
+    return Boolean(saved);
   };
 
   const clearBibleOverlay = async () => {
-    const saved = await saveOverlay({ ...overlay, visible: false, title: '' });
-    if (!saved) return false;
-    setOverlay(saved);
-    return true;
+    const isCaption = Boolean(hasActiveLiveVideo && liveOverlay.caption?.visible);
+    const willRestore = Boolean(!isCaption && liveOverlay.type === 'text' && liveOverlay.previousSource);
+    const saved = await dispatchOverlayAction(
+      'clear_text',
+      {},
+      isCaption
+        ? 'Versículo quitado del video'
+        : willRestore
+          ? `Volviendo a ${liveOverlay.previousSource?.label || 'el video anterior'}`
+          : 'Texto quitado de pantalla'
+    );
+    return Boolean(saved);
   };
 
   const closeOverlayContent = async () => {
     if (!adminAuthed || !OVERLAY_BASE_URL) {
-      setOverlay((o) => ({ ...o, visible: false }));
+      setDismissedRevision(liveOverlay.revision ?? 0);
       return;
     }
-    const saved = await saveOverlay({ ...overlay, visible: false });
-    if (saved) setOverlay(saved);
+    await dispatchOverlayAction('set_visibility', { visible: false }, 'Transmisión en pausa');
   };
 
   const youtubeEmbedUrl = (url) => {
@@ -556,17 +568,30 @@ function App() {
     showToast(ok ? label : 'No se pudo copiar automáticamente', ok ? 'success' : 'error');
   };
 
+  const isListenerDismissed = !adminAuthed && dismissedRevision !== null && dismissedRevision === (liveOverlay.revision ?? 0);
+  const overlayVisibleNow = Boolean(liveOverlay?.visible && !isListenerDismissed);
+  const hasActiveLiveVideo = Boolean(
+    liveOverlay?.visible && isVideoOverlayType(liveOverlay?.type) && liveOverlay?.url?.trim()
+  );
+  const activeVideoCaption =
+    hasActiveLiveVideo && liveOverlay?.caption?.visible && liveOverlay?.caption?.text?.trim()
+      ? liveOverlay.caption
+      : null;
+  const isStandaloneTextLive = Boolean(
+    liveOverlay?.visible && liveOverlay?.type === 'text' && liveOverlay?.text?.trim()
+  );
+
   const hasInlineOverlay =
-    overlay?.visible &&
-    overlay?.position === 'inline' &&
-    ((overlay?.type === 'text' && !!overlay?.text) ||
-      (overlay?.type === 'image' && !!overlay?.url) ||
-      (overlay?.type === 'youtube' && !!overlay?.url) ||
-      (overlay?.type === 'vdoninja' && !!overlay?.url));
+    overlayVisibleNow &&
+    liveOverlay?.position === 'inline' &&
+    ((liveOverlay?.type === 'text' && !!liveOverlay?.text) ||
+      (liveOverlay?.type === 'image' && !!liveOverlay?.url) ||
+      (liveOverlay?.type === 'youtube' && !!liveOverlay?.url) ||
+      (liveOverlay?.type === 'vdoninja' && !!liveOverlay?.url));
 
   const activePosterSrc =
-    hasInlineOverlay && overlay.type === 'image' && overlay.url
-      ? overlay.url
+    hasInlineOverlay && liveOverlay.type === 'image' && liveOverlay.url
+      ? liveOverlay.url
       : currentImage?.images?.length
         ? activeSlideImage && currentImage.images.includes(activeSlideImage)
           ? activeSlideImage
@@ -591,7 +616,7 @@ function App() {
 
   const currentSlotText = currentImage ? formatSlotRange(currentImage.time, currentImage.duration) : null;
   const currentContactConfig = getProgramContactConfig(currentImage);
-  const isFullscreenOverlay = overlay?.visible && overlay?.position === 'fullscreen';
+  const isFullscreenOverlay = overlayVisibleNow && liveOverlay?.position === 'fullscreen';
   const activeProgramAds = isFullscreenOverlay ? [] : normalizeProgramAds(currentImage);
   const hasSideAds = activeProgramAds.length > 0;
   const programCoverHeightClass = hasSideAds ? 'h-56 sm:h-64' : 'h-44 sm:h-48';
@@ -711,7 +736,7 @@ function App() {
           {/* Primary Opal Neo-Glass Card */}
           <div
             className="glass-shell rounded-[28px] p-4 sm:p-5 space-y-4 text-slate-800 dark:text-slate-100"
-            {...(overlay.type !== 'hls' && { 'data-aos': 'zoom-in', 'data-aos-delay': '150' })}
+            {...(liveOverlay.type !== 'hls' && { 'data-aos': 'zoom-in', 'data-aos-delay': '150' })}
           >
             {/* Brand Header with Circular 95.3 FM Logo */}
             <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-slate-200/70 dark:border-white/10">
@@ -750,13 +775,13 @@ function App() {
                     Transmisión Especial
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    {overlay.type === 'vdoninja'
+                    {liveOverlay.type === 'vdoninja'
                       ? 'Video directo'
-                      : overlay.type === 'youtube'
+                      : liveOverlay.type === 'youtube'
                       ? 'Video'
-                      : overlay.type === 'image'
+                      : liveOverlay.type === 'image'
                       ? 'Imagen'
-                      : isBibleOverlayText(overlay.text, overlay.title)
+                      : isBibleOverlayText(liveOverlay.text, liveOverlay.title)
                       ? 'Santa Biblia'
                       : 'Comunicado'}
                   </span>
@@ -767,11 +792,11 @@ function App() {
                     overlayAnim ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-1 scale-95'
                   }`}
                 >
-                  {overlay.type === 'image' && (
+                  {liveOverlay.type === 'image' && (
                     <div className="relative w-full rounded-xl overflow-hidden">
                       <img
-                        key={overlay.url}
-                        src={overlay.url}
+                        key={liveOverlay.url}
+                        src={liveOverlay.url}
                         alt=""
                         crossOrigin="anonymous"
                         referrerPolicy="no-referrer"
@@ -781,20 +806,20 @@ function App() {
                         onClick={() => setOverlayImageModalOpen(true)}
                         title="Haz clic para ampliar"
                         className={`w-full max-h-64 rounded-xl cursor-pointer hover:scale-[1.01] transition-transform ${
-                          overlay.fit === 'cover' ? 'object-cover' : 'object-contain'
+                          liveOverlay.fit === 'cover' ? 'object-cover' : 'object-contain'
                         }`}
                       />
-                      {overlay.text && (
+                      {liveOverlay.text && (
                         <div className="flex absolute inset-0 justify-center items-center p-4 pointer-events-none">
                           <div
                             className="inline-block rounded-xl px-4 py-2.5 shadow-lg pointer-events-auto max-w-full text-center"
-                            style={{ backgroundColor: overlay.bgColor }}
+                            style={{ backgroundColor: liveOverlay.bgColor }}
                           >
                             <div
                               className="text-base sm:text-lg font-bold whitespace-pre-wrap break-words"
-                              style={{ color: overlay.textColor }}
+                              style={{ color: liveOverlay.textColor }}
                             >
-                              {overlay.text}
+                              {liveOverlay.text}
                             </div>
                           </div>
                         </div>
@@ -802,39 +827,65 @@ function App() {
                     </div>
                   )}
 
-                  {overlay.type === 'youtube' && (
-                    <div className="overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
+                  {liveOverlay.type === 'youtube' && (
+                    <div className="relative overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
                       <iframe
-                        key={overlay.url}
-                        src={youtubeEmbedUrl(overlay.url)}
+                        key={liveOverlay.url}
+                        src={youtubeEmbedUrl(liveOverlay.url)}
                         allow="autoplay; encrypted-media; picture-in-picture"
                         allowFullScreen
                         className="w-full h-full border-none"
                         title="Superposición de YouTube"
                       />
+                      {activeVideoCaption && (
+                        <div className="absolute inset-x-2 bottom-2 z-20 pointer-events-none">
+                          <div className="pointer-events-auto">
+                            <ScriptureOverlayCard
+                              text={activeVideoCaption.text}
+                              title={activeVideoCaption.title}
+                              bgColor={activeVideoCaption.bgColor}
+                              textColor={activeVideoCaption.textColor}
+                              variant="video-overlay"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {overlay.type === 'vdoninja' && (
-                    <div className="overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
+                  {liveOverlay.type === 'vdoninja' && (
+                    <div className="relative overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
                       <iframe
-                        key={overlay.url}
-                        src={vdoNinjaUrl(overlay.url)}
+                        key={liveOverlay.url}
+                        src={vdoNinjaUrl(liveOverlay.url)}
                         allow="autoplay; camera; microphone; fullscreen; picture-in-picture; display-capture; clipboard-read; clipboard-write"
                         allowFullScreen
                         className="w-full h-full border-none"
                         title="VDO.ninja Stream"
                         loading="eager"
                       />
+                      {activeVideoCaption && (
+                        <div className="absolute inset-x-2 bottom-2 z-20 pointer-events-none">
+                          <div className="pointer-events-auto">
+                            <ScriptureOverlayCard
+                              text={activeVideoCaption.text}
+                              title={activeVideoCaption.title}
+                              bgColor={activeVideoCaption.bgColor}
+                              textColor={activeVideoCaption.textColor}
+                              variant="video-overlay"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {overlay.type === 'text' && (
+                  {liveOverlay.type === 'text' && (
                     <ScriptureOverlayCard
-                      text={overlay.text}
-                      title={overlay.title}
-                      bgColor={overlay.bgColor}
-                      textColor={overlay.textColor}
+                      text={liveOverlay.text}
+                      title={liveOverlay.title}
+                      bgColor={liveOverlay.bgColor}
+                      textColor={liveOverlay.textColor}
                       variant="inline"
                     />
                   )}
@@ -1009,16 +1060,27 @@ function App() {
           darkMode={darkToggle}
           initialSelection={bibleInitialSelection}
           broadcast={adminAuthed ? {
-            bgColor: overlay.bgColor,
-            textColor: overlay.textColor,
-            position: overlay.position,
-            isLive: Boolean(overlay.visible && overlay.type === 'text' && overlay.text?.trim()),
-            isBibleStyle: isBibleOverlayText(overlay.text, overlay.title),
-            liveText: overlay.visible && overlay.type === 'text' ? overlay.text?.trim() || '' : '',
-            liveTitle: overlay.title || '',
-            liveBgColor: overlay.bgColor,
-            liveTextColor: overlay.textColor,
-            livePosition: overlay.position,
+            bgColor: activeVideoCaption ? activeVideoCaption.bgColor : liveOverlay.bgColor,
+            textColor: activeVideoCaption ? activeVideoCaption.textColor : liveOverlay.textColor,
+            position: liveOverlay.position,
+            hasActiveVideo: hasActiveLiveVideo,
+            activeVideoLabel: hasActiveLiveVideo ? getOverlayDisplayLabel(liveOverlay) : '',
+            isCaptionOverVideo: Boolean(activeVideoCaption),
+            hasRecoverableVideo: Boolean(isStandaloneTextLive && liveOverlay.previousSource),
+            recoverableLabel: liveOverlay.previousSource?.label || '',
+            isLive: Boolean(activeVideoCaption || isStandaloneTextLive),
+            isBibleStyle: activeVideoCaption
+              ? isBibleOverlayText(activeVideoCaption.text, activeVideoCaption.title)
+              : isBibleOverlayText(liveOverlay.text, liveOverlay.title),
+            liveText: activeVideoCaption
+              ? activeVideoCaption.text.trim()
+              : isStandaloneTextLive
+                ? liveOverlay.text.trim()
+                : '',
+            liveTitle: activeVideoCaption ? activeVideoCaption.title || '' : liveOverlay.title || '',
+            liveBgColor: activeVideoCaption ? activeVideoCaption.bgColor : liveOverlay.bgColor,
+            liveTextColor: activeVideoCaption ? activeVideoCaption.textColor : liveOverlay.textColor,
+            livePosition: liveOverlay.position,
             onPublish: publishBiblePassage,
             onClear: clearBibleOverlay,
           } : null}
@@ -1038,11 +1100,11 @@ function App() {
           setAdminPassInput={setAdminPassInput}
           adminMinimized={adminMinimized}
           setAdminMinimized={setAdminMinimized}
-          isTransmitting={isTransmitting}
-          setIsTransmitting={setIsTransmitting}
-          overlay={overlay}
-          setOverlay={setOverlay}
-          saveOverlay={saveOverlay}
+          liveOverlay={liveOverlay}
+          draftOverlay={draftOverlay}
+          setDraftOverlay={setDraftOverlay}
+          dispatchOverlayAction={dispatchOverlayAction}
+          overlayBusy={overlayBusy}
           cameraTabOpen={cameraTabOpen}
           setCameraTabOpen={setCameraTabOpen}
           externalMode={externalMode}
@@ -1074,9 +1136,9 @@ function App() {
         )}
 
         {/* Fullscreen Overlay */}
-        {overlay?.visible &&
-          overlay?.position === 'fullscreen' &&
-          (overlay?.type === 'text' ? !!overlay?.text : !!overlay?.url) && (
+        {overlayVisibleNow &&
+          liveOverlay?.position === 'fullscreen' &&
+          (liveOverlay?.type === 'text' ? !!liveOverlay?.text : !!liveOverlay?.url) && (
             <div
               className={`fixed inset-0 z-[150] flex items-center justify-center p-2 md:p-6 transition-opacity duration-200 backdrop-blur-sm ${
                 overlayAnim ? 'bg-slate-900/75 opacity-100' : 'bg-slate-900/0 opacity-0'
@@ -1101,11 +1163,11 @@ function App() {
                   <CloseIcon />
                 </button>
 
-                {overlay.type === 'image' && (
+                {liveOverlay.type === 'image' && (
                   <div className="relative w-full h-full">
                     <img
-                      key={overlay.url}
-                      src={overlay.url}
+                      key={liveOverlay.url}
+                      src={liveOverlay.url}
                       alt=""
                       crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
@@ -1115,21 +1177,21 @@ function App() {
                       onClick={() => setOverlayImageModalOpen(true)}
                       title="Haz clic para ampliar"
                       className={`w-full h-full cursor-zoom-in ${
-                        overlay.fit === 'cover' ? 'object-cover' : 'object-contain'
+                        liveOverlay.fit === 'cover' ? 'object-cover' : 'object-contain'
                       }`}
                     />
-                    {overlay.text && (
+                    {liveOverlay.text && (
                       <div className="flex absolute inset-0 justify-center items-center p-6 pointer-events-none">
                         <div className="max-w-4xl text-center text-white pointer-events-auto">
                           <div
                             className="inline-block rounded-2xl px-6 py-4 shadow-2xl"
-                            style={{ backgroundColor: overlay.bgColor }}
+                            style={{ backgroundColor: liveOverlay.bgColor }}
                           >
                             <div
                               className="text-2xl font-bold whitespace-pre-wrap sm:text-4xl lg:text-6xl"
-                              style={{ color: overlay.textColor }}
+                              style={{ color: liveOverlay.textColor }}
                             >
-                              {overlay.text}
+                              {liveOverlay.text}
                             </div>
                           </div>
                         </div>
@@ -1138,38 +1200,66 @@ function App() {
                   </div>
                 )}
 
-                {overlay.type === 'youtube' && (
-                  <iframe
-                    key={overlay.url}
-                    src={youtubeEmbedUrl(overlay.url)}
-                    allow="autoplay; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    className="w-full h-full border-none"
-                    title="Superposición de YouTube en pantalla completa"
-                  />
+                {liveOverlay.type === 'youtube' && (
+                  <div className="relative w-full h-full bg-black">
+                    <iframe
+                      key={liveOverlay.url}
+                      src={youtubeEmbedUrl(liveOverlay.url)}
+                      allow="autoplay; encrypted-media; picture-in-picture"
+                      allowFullScreen
+                      className="w-full h-full border-none"
+                      title="Superposición de YouTube en pantalla completa"
+                    />
+                    {activeVideoCaption && (
+                      <div className="absolute inset-x-4 sm:inset-x-10 bottom-6 sm:bottom-10 z-[155] flex justify-center pointer-events-none">
+                        <div className="w-full max-w-3xl pointer-events-auto">
+                          <ScriptureOverlayCard
+                            text={activeVideoCaption.text}
+                            title={activeVideoCaption.title}
+                            bgColor={activeVideoCaption.bgColor}
+                            textColor={activeVideoCaption.textColor}
+                            variant="video-overlay-fullscreen"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {overlay.type === 'vdoninja' && (
-                  <div className="w-full h-full bg-black">
+                {liveOverlay.type === 'vdoninja' && (
+                  <div className="relative w-full h-full bg-black">
                     <iframe
-                      key={overlay.url}
-                      src={vdoNinjaUrl(overlay.url)}
+                      key={liveOverlay.url}
+                      src={vdoNinjaUrl(liveOverlay.url)}
                       allow="autoplay; camera; microphone; fullscreen; picture-in-picture; display-capture; clipboard-read; clipboard-write"
                       allowFullScreen
                       className="w-full h-full border-none"
                       title="VDO.ninja Stream"
                     />
+                    {activeVideoCaption && (
+                      <div className="absolute inset-x-4 sm:inset-x-10 bottom-6 sm:bottom-10 z-[155] flex justify-center pointer-events-none">
+                        <div className="w-full max-w-3xl pointer-events-auto">
+                          <ScriptureOverlayCard
+                            text={activeVideoCaption.text}
+                            title={activeVideoCaption.title}
+                            bgColor={activeVideoCaption.bgColor}
+                            textColor={activeVideoCaption.textColor}
+                            variant="video-overlay-fullscreen"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {overlay.type === 'text' && (
+                {liveOverlay.type === 'text' && (
                   <div className="flex w-full h-full overflow-y-auto px-4 sm:px-6 py-16">
                     <div className="m-auto min-w-0 w-full max-w-3xl text-center">
                       <ScriptureOverlayCard
-                        text={overlay.text}
-                        title={overlay.title}
-                        bgColor={overlay.bgColor}
-                        textColor={overlay.textColor}
+                        text={liveOverlay.text}
+                        title={liveOverlay.title}
+                        bgColor={liveOverlay.bgColor}
+                        textColor={liveOverlay.textColor}
                         variant="fullscreen"
                       />
                     </div>
@@ -1194,13 +1284,13 @@ function App() {
         )}
 
         {/* Enlarged Overlay Image Modal */}
-        {overlay?.visible && overlay?.url && overlay.type === 'image' && (
+        {overlayVisibleNow && liveOverlay?.url && liveOverlay.type === 'image' && (
           <ImageModal
             isOpen={overlayImageModalOpen}
             onClose={() => setOverlayImageModalOpen(false)}
-            image={overlay.url}
-            name={overlay.title || 'Superposición'}
-            header={overlay.title}
+            image={liveOverlay.url}
+            name={liveOverlay.title || 'Superposición'}
+            header={liveOverlay.title}
             footer=""
             darkMode={darkToggle}
           />
