@@ -1,4 +1,4 @@
-import { isBibleOverlayText, parseScriptureOverlay } from './biblePassage';
+import { isBibleOverlayText, parseScriptureOverlay } from './biblePassage.js';
 
 export const DEFAULT_VDO_PUSH =
   'https://vdo.ninja/?webcam&quality=1&stereo=1&autostart&device=1&muted&codec=vp9&push=radiohermon_live';
@@ -8,14 +8,88 @@ export function isVideoOverlayType(type) {
   return type === 'vdoninja' || type === 'youtube';
 }
 
+const UNSAFE_PROTOCOL_RE = /^\s*(?:javascript|vbscript|file):/i;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|ico);base64,/i;
+
 export function extractIframeSrc(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (trimmed.startsWith('<iframe') && trimmed.includes('src="')) {
-    const match = trimmed.match(/src="([^"]+)"/);
+  if (/^<iframe\b/i.test(trimmed)) {
+    const match = trimmed.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
     if (match?.[1]) return match[1].trim();
   }
   return trimmed;
+}
+
+export function isSafeMediaUrl(raw) {
+  const clean = extractIframeSrc(raw);
+  if (!clean || UNSAFE_PROTOCOL_RE.test(clean)) return false;
+  if (clean.startsWith('/')) return clean.length > 1 && !clean.startsWith('//');
+  if (SAFE_DATA_IMAGE_RE.test(clean)) return true;
+  const candidate =
+    !/^https?:\/\//i.test(clean) && !/\s/.test(clean) && /^[a-z0-9.-]+\.[a-z]{2,}(?:[:/?#]|$)/i.test(clean)
+      ? `https://${clean}`
+      : clean;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return Boolean(u.hostname && (u.hostname.includes('.') || u.hostname === 'localhost'));
+  } catch {
+    return false;
+  }
+}
+
+export function extractYoutubeId(raw) {
+  const clean = extractIframeSrc(raw);
+  if (!clean) return '';
+  const withProtocol = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+  try {
+    const u = new URL(withProtocol);
+    const host = u.hostname.toLowerCase();
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      return u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    }
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      const fromQuery = u.searchParams.get('v');
+      if (fromQuery) return fromQuery.trim();
+      const parts = u.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((seg) => seg === 'embed' || seg === 'live' || seg === 'shorts' || seg === 'v');
+      if (markerIdx >= 0 && parts[markerIdx + 1]) return parts[markerIdx + 1].trim();
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return '';
+}
+
+export function buildYoutubeEmbedUrl(raw) {
+  const clean = extractIframeSrc(raw);
+  if (!clean) return '';
+  const vid = extractYoutubeId(clean);
+  if (vid) {
+    return `https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=1&mute=0&controls=1&rel=0`;
+  }
+  const withProtocol = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+  try {
+    const u = new URL(withProtocol);
+    if (u.pathname.includes('/embed/')) {
+      if (!u.searchParams.has('autoplay')) u.searchParams.set('autoplay', '1');
+      return u.toString();
+    }
+    return withProtocol;
+  } catch {
+    return clean;
+  }
+}
+
+export function isSameVdoStream(urlA, urlB) {
+  if (!urlA || !urlB) return false;
+  const pairA = resolveVdoPair(urlA);
+  const pairB = resolveVdoPair(urlB);
+  if (pairA.streamId && pairB.streamId) {
+    return pairA.streamId === pairB.streamId;
+  }
+  return pairA.viewUrl === pairB.viewUrl;
 }
 
 /**
@@ -94,17 +168,8 @@ export function getOverlayDisplayLabel(overlay) {
   }
 
   if (overlay.type === 'youtube') {
-    const clean = extractIframeSrc(overlay.url);
-    try {
-      const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
-      const vid =
-        u.hostname === 'youtu.be'
-          ? u.pathname.replace(/^\/+/, '').split('/')[0]
-          : u.searchParams.get('v') || u.pathname.split('/embed/')[1]?.split('/')[0];
-      if (vid) return `YouTube · ${vid}`;
-    } catch {
-      // Fallback below
-    }
+    const vid = extractYoutubeId(overlay.url);
+    if (vid) return `YouTube · ${vid}`;
     return 'Video YouTube';
   }
 

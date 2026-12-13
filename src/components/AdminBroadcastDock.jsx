@@ -17,9 +17,9 @@ import {
   DockEdgeIcon,
   LayersIcon,
 } from './Icons';
-import { DEFAULT_OVERLAY } from '../utils/overlayDefaults';
+import { DEFAULT_OVERLAY, resolveHexColor } from '../utils/overlayDefaults';
 import { hasScriptureHeaderLine, isBibleOverlayText } from '../utils/biblePassage';
-import { isVideoOverlayType, resolveVdoPair } from '../utils/vdoUrl';
+import { extractIframeSrc, isSafeMediaUrl, isSameVdoStream, isVideoOverlayType, resolveVdoPair } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 import LiveBroadcastBar from './LiveBroadcastBar';
 
@@ -174,7 +174,10 @@ const AdminBroadcastDock = ({
   setAdminOpen,
   adminAuthed,
   setAdminAuthed,
+  adminLoggingIn = false,
   adminLogin,
+  onClearSession,
+  onNotify,
   adminUserInput,
   setAdminUserInput,
   adminPassInput,
@@ -239,6 +242,18 @@ const AdminBroadcastDock = ({
   useEffect(() => {
     if (!adminOpen) setHoneypot('');
   }, [adminOpen]);
+
+  // Recover automatically if the operator manually closes the delegated external camera tab
+  useEffect(() => {
+    if (!externalMode) return undefined;
+    const timer = setInterval(() => {
+      if (cameraWindow.current && cameraWindow.current.closed) {
+        cameraWindow.current = null;
+        setExternalMode(false);
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [externalMode, cameraWindow, setExternalMode]);
 
   useEffect(() => {
     if (dragState !== 'dragging') return undefined;
@@ -355,16 +370,21 @@ const AdminBroadcastDock = ({
   const isVerticalRail = isVertical && adminMinimized;
   const { baseClass, style: containerPosStyle } = getEdgeContainerLayout(edge);
   const vdoPair = resolveVdoPair(customVdoLink);
-  const isLiveOnAir = Boolean(
-    liveOverlay?.visible &&
-      (liveOverlay.type === 'text' ? liveOverlay.text?.trim() : liveOverlay.url?.trim())
+  const hasLiveContent = Boolean(
+    liveOverlay?.type === 'text' ? liveOverlay?.text?.trim() : liveOverlay?.url?.trim()
   );
+  const isLiveOnAir = Boolean(liveOverlay?.visible && hasLiveContent);
+  const hasPausedContent = Boolean(!liveOverlay?.visible && hasLiveContent);
+  const hasAnythingToStop = isLiveOnAir || hasPausedContent || Boolean(liveOverlay?.previousSource);
   const hasLiveVideo = Boolean(
     liveOverlay?.visible && isVideoOverlayType(liveOverlay?.type) && liveOverlay?.url?.trim()
   );
   const isThisVdoLive = Boolean(
-    liveOverlay?.visible && liveOverlay?.type === 'vdoninja' && liveOverlay?.url === vdoPair.viewUrl
+    liveOverlay?.visible && liveOverlay?.type === 'vdoninja' && isSameVdoStream(liveOverlay?.url, vdoPair.viewUrl)
   );
+  const isTextOverVideoMode = draftOverlay.type === 'text' && hasLiveVideo && textDisplayMode === 'over_video';
+  const imageUrlValue = draftOverlay.imageUrl ?? (draftOverlay.type === 'image' ? draftOverlay.url : '');
+  const youtubeUrlValue = draftOverlay.youtubeUrl ?? (draftOverlay.type === 'youtube' ? draftOverlay.url : '');
 
   const updateFields = (fields) => setDraftOverlay((o) => ({ ...o, ...fields }));
   const updatePlainTextFields = (fields) =>
@@ -407,17 +427,32 @@ const AdminBroadcastDock = ({
     );
 
   const resetOverlay = async () => {
-    const saved = await dispatchOverlayAction('stop_all', {}, 'Transmisión detenida');
+    if (!hasAnythingToStop) return;
+    const saved = await dispatchOverlayAction(
+      'stop_all',
+      {},
+      isLiveOnAir ? 'Transmisión detenida' : 'Transmisión en pausa quitada'
+    );
     if (saved) {
+      setCustomVdoLink('');
       setDraftOverlay((o) => ({
         ...DEFAULT_OVERLAY,
         visible: true,
         type: o.type,
+        imageUrl: '',
+        youtubeUrl: '',
       }));
     }
   };
 
-  const closeAdminDock = () => {
+  const closeAdminDock = async () => {
+    if (cameraTabOpen && isThisVdoLive) {
+      const ok = window.confirm(
+        'Tienes la cámara en vivo desde este panel. Si lo cierras se detendrá la transmisión de video. ¿Deseas cerrar y detener la cámara?'
+      );
+      if (!ok) return;
+      await dispatchOverlayAction('stop_all', {}, 'Cámara cerrada y transmisión detenida');
+    }
     setCameraTabOpen(false);
     setExternalMode(false);
     if (cameraWindow.current) {
@@ -427,6 +462,7 @@ const AdminBroadcastDock = ({
     setAdminOpen(false);
     setAdminAuthed(false);
     setAdminMinimized(false);
+    onClearSession?.();
   };
 
   const renderEnterAnim = () => {
@@ -467,7 +503,10 @@ const AdminBroadcastDock = ({
           dispatchOverlayAction('restore_recent', { id }, target ? `Al aire: ${target.label}` : 'Fuente restaurada');
         }}
         onRemoveRecent={(id) => dispatchOverlayAction('remove_recent', { id }, '')}
-        onStopAll={() => dispatchOverlayAction('stop_all', {}, 'Transmisión detenida')}
+        onClearRecent={() => dispatchOverlayAction('clear_recent', {}, 'Lista de recientes limpiada')}
+        onStopAll={() =>
+          dispatchOverlayAction('stop_all', {}, isLiveOnAir ? 'Transmisión detenida' : 'Transmisión en pausa quitada')
+        }
       />
 
       {/* Row 1: Source Type + Display Position + Fit */}
@@ -498,13 +537,16 @@ const AdminBroadcastDock = ({
           })}
         </div>
 
-        {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
-
-        <OverlayPositionControls
-          value={draftOverlay.position}
-          onChange={(position) => updateFields({ position })}
-          isVertical={isVertical}
-        />
+        {!isTextOverVideoMode && (
+          <>
+            {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
+            <OverlayPositionControls
+              value={draftOverlay.position}
+              onChange={(position) => updateFields({ position })}
+              isVertical={isVertical}
+            />
+          </>
+        )}
 
         {draftOverlay.type === 'image' && (
           <>
@@ -594,16 +636,17 @@ const AdminBroadcastDock = ({
               </label>
               <input
                 type="text"
-                value={draftOverlay.url}
+                value={imageUrlValue}
                 onChange={(e) => {
                   const val = e.target.value;
-                  let newType = 'image';
-                  if (val.includes('vdo.ninja') || val.includes('obs.ninja')) newType = 'vdoninja';
-                  if (val.includes('youtube.com') || val.includes('youtu.be')) newType = 'youtube';
-                  if (newType !== 'image') {
-                    setDraftOverlay((o) => ({ ...o, type: newType, url: val }));
+                  const clean = extractIframeSrc(val);
+                  if (clean.includes('vdo.ninja') || clean.includes('obs.ninja')) {
+                    setCustomVdoLink(val);
+                    setDraftOverlay((o) => ({ ...o, type: 'vdoninja', url: val }));
+                  } else if (clean.includes('youtube.com') || clean.includes('youtu.be') || clean.includes('youtube-nocookie.com')) {
+                    setDraftOverlay((o) => ({ ...o, type: 'youtube', youtubeUrl: val, url: val }));
                   } else {
-                    setDraftOverlay((o) => ({ ...o, url: val }));
+                    setDraftOverlay((o) => ({ ...o, imageUrl: val, url: val }));
                   }
                 }}
                 placeholder="https://ejemplo.com/imagen.jpg"
@@ -638,10 +681,17 @@ const AdminBroadcastDock = ({
 
         {/* Kept mounted (hidden via CSS when on another tab) so local VDO.ninja camera push never drops */}
         <div className={draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
-          <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Transmisión en Vivo (VDO.ninja)
-            <InfoTip text="Activa la cámara en esta PC. Otros dispositivos con tu cuenta podrán controlar overlays y volver a este video sin cortarlo." />
-          </label>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Transmisión en Vivo (VDO.ninja)
+              <InfoTip text="Activa la cámara en esta PC. Otros dispositivos con tu cuenta podrán controlar overlays y volver a este video sin cortarlo." />
+            </label>
+            {customVdoLink.trim() && (
+              <span className="pill-gold-soft px-2 py-0.5 rounded-full text-[10px] font-bold">
+                Canal: {vdoPair.streamId || 'personalizado'}
+              </span>
+            )}
+          </div>
 
           {!cameraTabOpen ? (
             <button
@@ -675,7 +725,12 @@ const AdminBroadcastDock = ({
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
-                      cameraWindow.current = window.open(vdoPair.pushUrl, '_blank');
+                      const win = window.open(vdoPair.pushUrl, '_blank');
+                      if (!win) {
+                        onNotify?.('El navegador bloqueó la ventana emergente. Permite pop-ups para delegar la cámara.', 'error');
+                        return;
+                      }
+                      cameraWindow.current = win;
                       setExternalMode(true);
                     }}
                     className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-black/80 border border-white/25 text-white flex items-center justify-center shadow-lg backdrop-blur-md"
@@ -752,7 +807,7 @@ const AdminBroadcastDock = ({
                         cameraWindow.current = null;
                       }
                       if (isThisVdoLive) {
-                        await dispatchOverlayAction('set_visibility', { visible: false }, 'Cámara cerrada');
+                        await dispatchOverlayAction('stop_all', {}, 'Cámara cerrada y transmisión detenida');
                       }
                     }}
                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow flex-shrink-0 disabled:opacity-50"
@@ -797,13 +852,22 @@ const AdminBroadcastDock = ({
           <div>
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
               URL de YouTube
-              <InfoTip text="Pega un enlace de YouTube (https://youtu.be/... o https://www.youtube.com/watch?v=...)" />
+              <InfoTip text="Pega un enlace de YouTube (watch, youtu.be, /live/ o /shorts/)" />
             </label>
             <input
               type="text"
-              value={draftOverlay.url}
-              onChange={(e) => setDraftOverlay((o) => ({ ...o, url: e.target.value }))}
-              placeholder="https://youtu.be/..."
+              value={youtubeUrlValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                const clean = extractIframeSrc(val);
+                if (clean.includes('vdo.ninja') || clean.includes('obs.ninja')) {
+                  setCustomVdoLink(val);
+                  setDraftOverlay((o) => ({ ...o, type: 'vdoninja', url: val }));
+                } else {
+                  setDraftOverlay((o) => ({ ...o, youtubeUrl: val, url: val }));
+                }
+              }}
+              placeholder="https://youtu.be/... o https://youtube.com/live/..."
               className="w-full glass-inner px-3.5 py-2.5 rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
           </div>
@@ -850,31 +914,36 @@ const AdminBroadcastDock = ({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={overlayBusy}
+                  disabled={overlayBusy || !hasAnythingToStop}
                   onClick={resetOverlay}
                   className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-                  title="Detener transmisión"
+                  title={hasAnythingToStop ? 'Detener transmisión' : 'No hay transmisión activa'}
                 >
                   <TrashIcon /> Detener
                 </button>
                 <button
                   type="button"
                   disabled={overlayBusy}
-                  onClick={() =>
+                  onClick={() => {
+                    if (customVdoLink.trim() && !isSafeMediaUrl(vdoPair.viewUrl)) {
+                      onNotify?.('Ingresa un enlace válido de VDO.ninja', 'error');
+                      return;
+                    }
+                    const willPublishLive = draftOverlay.visible !== false;
                     dispatchOverlayAction(
                       'publish_media',
                       {
                         type: 'vdoninja',
                         url: vdoPair.viewUrl,
                         position: draftOverlay.position,
-                        visible: draftOverlay.visible !== false,
+                        visible: willPublishLive,
                       },
-                      'Video en vivo actualizado'
-                    )
-                  }
+                      willPublishLive ? 'Video en vivo al aire' : 'Video guardado en pausa (oculto)'
+                    );
+                  }}
                   className="btn-opal-gold px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  <SendIcon /> Transmitir
+                  <SendIcon /> {draftOverlay.visible !== false ? 'Transmitir' : 'Guardar en pausa'}
                 </button>
               </div>
             </div>
@@ -882,18 +951,24 @@ const AdminBroadcastDock = ({
         </details>
       ) : (
         <div className="flex flex-wrap gap-2.5 items-center justify-between pt-3 border-t border-slate-200/70 dark:border-white/10">
-          <VisibleSwitch
-            checked={draftOverlay.visible !== false}
-            onToggle={() => setDraftOverlay((o) => ({ ...o, visible: o.visible === false }))}
-          />
+          {!isTextOverVideoMode ? (
+            <VisibleSwitch
+              checked={draftOverlay.visible !== false}
+              onToggle={() => setDraftOverlay((o) => ({ ...o, visible: o.visible === false }))}
+            />
+          ) : (
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+              Se mostrará sobre el video actual
+            </span>
+          )}
 
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={overlayBusy}
+              disabled={overlayBusy || !hasAnythingToStop}
               onClick={resetOverlay}
               className="glass-pill px-3 py-2 rounded-xl text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-              title="Detener transmisión"
+              title={hasAnythingToStop ? 'Detener transmisión' : 'No hay transmisión activa'}
             >
               <TrashIcon /> Detener
             </button>
@@ -901,42 +976,63 @@ const AdminBroadcastDock = ({
               type="button"
               disabled={overlayBusy}
               onClick={async () => {
+                const safeBg = resolveHexColor(draftOverlay.bgColor, DEFAULT_OVERLAY.bgColor);
+                const safeText = resolveHexColor(draftOverlay.textColor, DEFAULT_OVERLAY.textColor);
+                const willPublishLive = isTextOverVideoMode || draftOverlay.visible !== false;
+
                 if (draftOverlay.type === 'text') {
-                  const isOverVideo = hasLiveVideo && textDisplayMode === 'over_video';
+                  if (!draftOverlay.text?.trim()) {
+                    onNotify?.('Escribe un texto para transmitir', 'error');
+                    return;
+                  }
                   await dispatchOverlayAction(
                     'publish_text',
                     {
                       text: draftOverlay.text,
-                      title: draftOverlay.text?.trim() ? draftOverlay.title : '',
-                      bgColor: draftOverlay.bgColor,
-                      textColor: draftOverlay.textColor,
+                      title: draftOverlay.title || '',
+                      bgColor: safeBg,
+                      textColor: safeText,
                       position: draftOverlay.position,
-                      visible: draftOverlay.visible !== false,
-                      displayMode: isOverVideo ? 'over_video' : 'replace',
+                      visible: willPublishLive,
+                      displayMode: isTextOverVideoMode ? 'over_video' : 'replace',
                     },
-                    isOverVideo ? 'Texto mostrado sobre el video' : 'Comunicado al aire'
+                    isTextOverVideoMode
+                      ? 'Texto mostrado sobre el video'
+                      : willPublishLive
+                        ? 'Comunicado al aire'
+                        : 'Comunicado guardado en pausa (oculto)'
                   );
                 } else {
+                  const targetUrl = draftOverlay.type === 'image' ? imageUrlValue : youtubeUrlValue;
+                  if (!targetUrl.trim() || !isSafeMediaUrl(targetUrl)) {
+                    onNotify?.(
+                      draftOverlay.type === 'youtube'
+                        ? 'Ingresa un enlace válido de YouTube'
+                        : 'Ingresa una URL válida de imagen',
+                      'error'
+                    );
+                    return;
+                  }
                   await dispatchOverlayAction(
                     'publish_media',
                     {
                       type: draftOverlay.type,
-                      url: draftOverlay.url,
+                      url: targetUrl,
                       position: draftOverlay.position,
                       fit: draftOverlay.fit,
                       title: draftOverlay.title,
                       text: draftOverlay.type === 'image' ? draftOverlay.text : '',
-                      bgColor: draftOverlay.bgColor,
-                      textColor: draftOverlay.textColor,
-                      visible: draftOverlay.visible !== false,
+                      bgColor: safeBg,
+                      textColor: safeText,
+                      visible: willPublishLive,
                     },
-                    'Transmisión actualizada'
+                    willPublishLive ? 'Transmisión actualizada' : 'Guardado en pausa (oculto)'
                   );
                 }
               }}
               className="btn-opal-gold px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
-              <SendIcon /> Transmitir
+              <SendIcon /> {isTextOverVideoMode || draftOverlay.visible !== false ? 'Transmitir' : 'Guardar en pausa'}
             </button>
           </div>
         </div>
@@ -1224,11 +1320,12 @@ const AdminBroadcastDock = ({
                   </div>
                   <button
                     type="submit"
-                    className={`btn-opal-gold px-6 py-2.5 rounded-xl text-sm font-bold flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                    disabled={adminLoggingIn}
+                    className={`btn-opal-gold px-6 py-2.5 rounded-xl text-sm font-bold flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-60 ${
                       isVertical ? 'w-full' : ''
                     }`}
                   >
-                    Entrar
+                    {adminLoggingIn ? 'Verificando…' : 'Entrar'}
                   </button>
                 </form>
               ) : (

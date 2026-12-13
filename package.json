@@ -12,7 +12,7 @@
     "build:bun": "bunx vite build",
     "preview:bun": "bunx vite preview",
     "release": "bun run scripts/release.js",
-    "test": "npm --prefix backend test"
+    "test": "npm --prefix backend test && node --test src/utils/*.test.js"
   },
   "dependencies": {
     "aos": "^2.3.4",

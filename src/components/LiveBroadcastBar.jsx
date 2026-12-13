@@ -41,6 +41,7 @@ export default function LiveBroadcastBar({
   onRestorePrevious,
   onRestoreRecent,
   onRemoveRecent,
+  onClearRecent,
   onStopAll,
 }) {
   const hasContent =
@@ -57,6 +58,9 @@ export default function LiveBroadcastBar({
   const activeLabel = getOverlayDisplayLabel(liveOverlay);
   const nextPosition = liveOverlay?.position === 'fullscreen' ? 'inline' : 'fullscreen';
   const showStatusRow = isLive || hasContent || Boolean(previousSource);
+  const removableRecentCount = recentSources.filter(
+    (src) => !(isLive && liveOverlay.type === src.type && liveOverlay.url === src.url)
+  ).length;
 
   return (
     <div className="glass-inner rounded-2xl p-3 space-y-2.5 border border-amber-500/20 dark:border-amber-400/15">
@@ -69,10 +73,15 @@ export default function LiveBroadcastBar({
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               AL AIRE
             </span>
-          ) : (
+          ) : hasContent ? (
             <span className="glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-bold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5 flex-shrink-0">
               <span className="w-2 h-2 rounded-full bg-slate-400" />
               En pausa
+            </span>
+          ) : (
+            <span className="glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-bold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5 flex-shrink-0">
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              Origen guardado
             </span>
           )}
 
@@ -186,14 +195,29 @@ export default function LiveBroadcastBar({
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Fuentes recientes · clic para activar
             </span>
-            <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-              Sincronizado
-            </span>
+            <div className="flex items-center gap-2">
+              {onClearRecent && removableRecentCount >= 2 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onClearRecent}
+                  title="Vaciar fuentes recientes inactivas"
+                  className="text-[10px] font-bold text-red-600/80 dark:text-red-400/80 hover:text-red-600 dark:hover:text-red-300 disabled:opacity-50"
+                >
+                  Limpiar lista
+                </button>
+              )}
+              <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                Sincronizado
+              </span>
+            </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {recentSources.map((src) => {
               const isCurrentActive =
                 isLive && liveOverlay.type === src.type && liveOverlay.url === src.url;
+              const isCurrentPaused =
+                !isLive && hasContent && liveOverlay.type === src.type && liveOverlay.url === src.url;
               return (
                 <div
                   key={src.id}
@@ -207,12 +231,22 @@ export default function LiveBroadcastBar({
                     type="button"
                     disabled={busy || isCurrentActive}
                     onClick={() => onRestoreRecent(src.id)}
-                    title={isCurrentActive ? `Al aire ahora: ${src.label}` : `Cambiar a ${src.label}`}
+                    title={
+                      isCurrentActive
+                        ? `Al aire ahora: ${src.label}`
+                        : isCurrentPaused
+                          ? `Reanudar ${src.label}`
+                          : `Cambiar a ${src.label}`
+                    }
                     className="px-2.5 py-1.5 inline-flex items-center gap-1.5 hover:bg-white/40 dark:hover:bg-white/10 disabled:cursor-default transition-colors"
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                        isCurrentActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400/60'
+                        isCurrentActive
+                          ? 'bg-emerald-500 animate-pulse'
+                          : isCurrentPaused
+                            ? 'bg-amber-400'
+                            : 'bg-slate-400/60'
                       }`}
                     />
                     <SourceTypeIcon type={src.type} className="w-3 h-3 flex-shrink-0" />
@@ -224,7 +258,7 @@ export default function LiveBroadcastBar({
                       disabled={busy}
                       onClick={() => onRemoveRecent(src.id)}
                       aria-label={`Quitar ${src.label} de recientes`}
-                      title="Quitar de recientes"
+                      title={isCurrentPaused ? 'Quitar transmisión pausada y borrar de recientes' : 'Quitar de recientes'}
                       className="px-1.5 py-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors border-l border-slate-200/60 dark:border-white/10"
                     >
                       <CloseIcon className="w-3 h-3" />

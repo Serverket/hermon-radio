@@ -27,6 +27,7 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
   });
   const [publishing, setPublishing] = useState(false);
   const mountedRef = useRef(false);
+  const userPickedDisplayModeRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -35,6 +36,14 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
       onBusyChange?.(false);
     };
   }, [onBusyChange]);
+
+  // If a live video starts on another device while the Bible editor is open,
+  // default to floating over the video unless the operator explicitly chose "replace".
+  useEffect(() => {
+    if (hasActiveVideo && !userPickedDisplayModeRef.current) {
+      setDraft((prev) => (prev.displayMode === 'over_video' ? prev : { ...prev, displayMode: 'over_video' }));
+    }
+  }, [hasActiveVideo]);
 
   useEffect(() => {
     onBusyChange?.(publishing);
@@ -167,7 +176,10 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
                 <button
                   type="button"
                   aria-pressed={draft.displayMode === 'over_video'}
-                  onClick={() => updateFields({ displayMode: 'over_video' })}
+                  onClick={() => {
+                    userPickedDisplayModeRef.current = true;
+                    updateFields({ displayMode: 'over_video' });
+                  }}
                   className={`p-2.5 rounded-2xl text-left transition-all focus:outline-none focus:ring-2 focus:ring-amber-400 ${
                     draft.displayMode === 'over_video'
                       ? 'pill-gold-soft ring-1 ring-amber-400/60 shadow-sm'
@@ -185,7 +197,10 @@ export default function BiblePassageEditor({ passage, broadcast, onBack, onBusyC
                 <button
                   type="button"
                   aria-pressed={draft.displayMode === 'replace'}
-                  onClick={() => updateFields({ displayMode: 'replace' })}
+                  onClick={() => {
+                    userPickedDisplayModeRef.current = true;
+                    updateFields({ displayMode: 'replace' });
+                  }}
                   className={`p-2.5 rounded-2xl text-left transition-all focus:outline-none focus:ring-2 focus:ring-amber-400 ${
                     draft.displayMode === 'replace'
                       ? 'pill-gold-soft ring-1 ring-amber-400/60 shadow-sm'

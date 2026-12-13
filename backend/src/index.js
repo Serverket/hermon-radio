@@ -99,26 +99,26 @@ async function initDb() {
 }
 
 async function saveOverlay(nextState) {
-  overlay = nextState;
   if (pool) {
     await pool.query(
       'UPDATE overlay_state SET visible=$1, type=$2, url=$3, position=$4, fit=$5, source=$6, title=$7, text=$8, bg_color=$9, text_color=$10, updated_at=$11, state_meta=$12 WHERE id=1',
       [
-        overlay.visible,
-        overlay.type,
-        overlay.url,
-        overlay.position,
-        overlay.fit,
-        overlay.source,
-        overlay.title,
-        overlay.text,
-        overlay.bgColor,
-        overlay.textColor,
-        overlay.updated_at,
-        extractStateMeta(overlay),
+        nextState.visible,
+        nextState.type,
+        nextState.url,
+        nextState.position,
+        nextState.fit,
+        nextState.source,
+        nextState.title,
+        nextState.text,
+        nextState.bgColor,
+        nextState.textColor,
+        nextState.updated_at,
+        extractStateMeta(nextState),
       ]
     );
   }
+  overlay = nextState;
   broadcast(overlay);
 }
 
@@ -217,12 +217,26 @@ app.get('/overlay', async (req, res) => {
   res.json(overlay);
 });
 
+// Serialize overlay mutations so concurrent PC 1 / PC 2 requests never write out of order to Postgres
+let overlayWriteQueue = Promise.resolve();
+
+function enqueueOverlayMutation(mutator) {
+  const run = overlayWriteQueue.then(async () => {
+    const next = mutator(overlay);
+    await saveOverlay(next);
+    return overlay;
+  });
+  overlayWriteQueue = run.catch(() => {});
+  return run;
+}
+
 app.post('/overlay/action', requireAdmin, async (req, res) => {
   const { action, payload, deviceId } = req.body || {};
   try {
-    const next = applyOverlayAction(overlay, action, payload, deviceId || req.headers['x-device-id'] || '');
-    await saveOverlay(next);
-    res.json(overlay);
+    const updated = await enqueueOverlayMutation((current) =>
+      applyOverlayAction(current, action, payload, deviceId || req.headers['x-device-id'] || '')
+    );
+    res.json(updated);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
@@ -230,9 +244,14 @@ app.post('/overlay/action', requireAdmin, async (req, res) => {
 
 app.put('/overlay', requireAdmin, async (req, res) => {
   const actor = req.headers['x-device-id'] || '';
-  const next = applyLegacyPut(overlay, req.body || {}, actor);
-  await saveOverlay(next);
-  res.json(overlay);
+  try {
+    const updated = await enqueueOverlayMutation((current) =>
+      applyLegacyPut(current, req.body || {}, actor)
+    );
+    res.json(updated);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
 });
 
 app.get('/overlay/stream', (req, res) => {

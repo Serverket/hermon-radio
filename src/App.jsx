@@ -16,7 +16,7 @@ import ProgramContactActions from './components/ProgramContactActions';
 import ScriptureOverlayCard from './components/ScriptureOverlayCard';
 import { DEFAULT_OVERLAY, normalizeOverlayState } from './utils/overlayDefaults';
 import { isBibleOverlayText } from './utils/biblePassage';
-import { getOverlayDisplayLabel, isVideoOverlayType } from './utils/vdoUrl';
+import { buildYoutubeEmbedUrl, getOverlayDisplayLabel, isVideoOverlayType } from './utils/vdoUrl';
 import { DEFAULT_POSTER_THEME, extractPosterTheme, applyPosterTheme } from './utils/posterTheme';
 import { getDailyVerse } from './utils/dailyVerse';
 import { copyTextSafe } from './utils/clipboard';
@@ -172,11 +172,27 @@ function App() {
       const saved = localStorage.getItem('hermon-radio-overlay');
       if (saved) {
         const parsed = JSON.parse(saved);
+        const type = parsed.type || 'vdoninja';
+        const legacyUrl = typeof parsed.url === 'string' ? parsed.url : '';
+        const imageUrl =
+          typeof parsed.imageUrl === 'string'
+            ? parsed.imageUrl
+            : type === 'image'
+              ? legacyUrl
+              : '';
+        const youtubeUrl =
+          typeof parsed.youtubeUrl === 'string'
+            ? parsed.youtubeUrl
+            : type === 'youtube'
+              ? legacyUrl
+              : '';
         return {
           ...DEFAULT_OVERLAY,
           visible: true,
-          type: parsed.type || 'vdoninja',
-          url: parsed.url || '',
+          type,
+          url: legacyUrl,
+          imageUrl,
+          youtubeUrl,
           title: parsed.title || '',
           text: parsed.text || '',
           bgColor: parsed.bgColor || DEFAULT_OVERLAY.bgColor,
@@ -188,7 +204,7 @@ function App() {
     } catch (error) {
       console.warn('Error loading overlay draft from localStorage:', error);
     }
-    return { ...DEFAULT_OVERLAY, visible: true, type: 'vdoninja' };
+    return { ...DEFAULT_OVERLAY, visible: true, type: 'vdoninja', imageUrl: '', youtubeUrl: '' };
   };
 
   // Live broadcast state (server truth, always synced via SSE/polling even when signed in as admin)
@@ -196,6 +212,8 @@ function App() {
   // Local admin editor draft (never overwritten by SSE updates from other devices)
   const [draftOverlay, setDraftOverlay] = useState(loadDraftFromStorage);
   const [overlayBusy, setOverlayBusy] = useState(false);
+  const overlayBusyRef = useRef(false);
+  const [adminLoggingIn, setAdminLoggingIn] = useState(false);
   const [dismissedRevision, setDismissedRevision] = useState(null);
   const lastLiveMetaRef = useRef({ revision: -1, updatedAt: '' });
   const [adminOpen, setAdminOpen] = useState(false);
@@ -338,6 +356,8 @@ function App() {
         JSON.stringify({
           type: draftOverlay.type,
           url: draftOverlay.url,
+          imageUrl: draftOverlay.imageUrl || '',
+          youtubeUrl: draftOverlay.youtubeUrl || '',
           title: draftOverlay.title,
           text: draftOverlay.text,
           bgColor: draftOverlay.bgColor,
@@ -352,6 +372,8 @@ function App() {
   }, [
     draftOverlay.type,
     draftOverlay.url,
+    draftOverlay.imageUrl,
+    draftOverlay.youtubeUrl,
     draftOverlay.title,
     draftOverlay.text,
     draftOverlay.bgColor,
@@ -368,6 +390,7 @@ function App() {
 
   const adminLogin = async (e, trapValue = '') => {
     e?.preventDefault?.();
+    if (adminLoggingIn) return;
     const domTrap =
       typeof e?.currentTarget?.elements?.namedItem === 'function'
         ? e.currentTarget.elements.namedItem('hp_website')?.value || ''
@@ -386,6 +409,7 @@ function App() {
       return;
     }
     const creds = { user: adminUserInput.trim(), pass: adminPassInput };
+    setAdminLoggingIn(true);
     try {
       await authCheck(OVERLAY_BASE_URL, creds);
       setAdminCreds(creds);
@@ -400,7 +424,14 @@ function App() {
     } catch (err) {
       setAdminAuthed(false);
       showToast(err.message === 'unauthorized' ? 'Credenciales inválidas' : 'No se pudo verificar la sesión. Comprueba la conexión.', 'error');
+    } finally {
+      setAdminLoggingIn(false);
     }
+  };
+
+  const clearAdminSession = () => {
+    setAdminCreds({ user: '', pass: '' });
+    setAdminPassInput('');
   };
 
   const dispatchOverlayAction = async (action, payload = {}, successMessage = 'Transmisión actualizada') => {
@@ -412,7 +443,9 @@ function App() {
       showToast('Configure VITE_OVERLAY_BASE_URL', 'error');
       return null;
     }
+    if (overlayBusyRef.current) return null;
 
+    overlayBusyRef.current = true;
     setOverlayBusy(true);
     try {
       const saved = await postOverlayAction(OVERLAY_BASE_URL, adminCreds, action, payload);
@@ -428,6 +461,7 @@ function App() {
       }
       return null;
     } finally {
+      overlayBusyRef.current = false;
       setOverlayBusy(false);
     }
   };
@@ -495,26 +529,7 @@ function App() {
     await dispatchOverlayAction('set_visibility', { visible: false }, 'Transmisión en pausa');
   };
 
-  const youtubeEmbedUrl = (url) => {
-    if (!url) return '';
-    const val = url.trim();
-    try {
-      const u = new URL(val);
-      if (u.hostname === 'youtu.be') {
-        return `https://www.youtube.com/embed/${u.pathname.slice(1)}?autoplay=1&mute=0&controls=1&showinfo=1&rel=0`;
-      }
-      if (u.hostname.includes('youtube.com') && u.searchParams.has('v')) {
-        return `https://www.youtube.com/embed/${u.searchParams.get('v')}?autoplay=1&mute=0&controls=1&showinfo=1&rel=0`;
-      }
-      if (u.pathname.includes('/embed/')) {
-        if (!u.searchParams.has('autoplay')) u.searchParams.set('autoplay', '1');
-        return u.toString();
-      }
-      return val;
-    } catch {
-      return val;
-    }
-  };
+  const youtubeEmbedUrl = (url) => buildYoutubeEmbedUrl(url);
 
   const vdoNinjaUrl = (url) => {
     if (!url) return '';
@@ -583,13 +598,19 @@ function App() {
     liveOverlay?.visible && liveOverlay?.type === 'text' && liveOverlay?.text?.trim()
   );
 
+  const hasRenderableOverlayContent =
+    (liveOverlay?.type === 'text' && Boolean(liveOverlay?.text?.trim())) ||
+    ((liveOverlay?.type === 'image' || liveOverlay?.type === 'youtube' || liveOverlay?.type === 'vdoninja') &&
+      Boolean(liveOverlay?.url?.trim()));
+
   const hasInlineOverlay =
-    overlayVisibleNow &&
-    liveOverlay?.position === 'inline' &&
-    ((liveOverlay?.type === 'text' && !!liveOverlay?.text) ||
-      (liveOverlay?.type === 'image' && !!liveOverlay?.url) ||
-      (liveOverlay?.type === 'youtube' && !!liveOverlay?.url) ||
-      (liveOverlay?.type === 'vdoninja' && !!liveOverlay?.url));
+    overlayVisibleNow && liveOverlay?.position === 'inline' && hasRenderableOverlayContent;
+
+  useEffect(() => {
+    if (!overlayVisibleNow || liveOverlay?.type !== 'image' || !liveOverlay?.url?.trim()) {
+      setOverlayImageModalOpen(false);
+    }
+  }, [overlayVisibleNow, liveOverlay?.type, liveOverlay?.url]);
 
   const activePosterSrc =
     hasInlineOverlay && liveOverlay.type === 'image' && liveOverlay.url
@@ -800,7 +821,6 @@ function App() {
                         key={liveOverlay.url}
                         src={liveOverlay.url}
                         alt=""
-                        crossOrigin="anonymous"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           e.currentTarget.style.display = 'none';
@@ -1095,7 +1115,10 @@ function App() {
           setAdminOpen={setAdminOpen}
           adminAuthed={adminAuthed}
           setAdminAuthed={setAdminAuthed}
+          adminLoggingIn={adminLoggingIn}
           adminLogin={adminLogin}
+          onClearSession={clearAdminSession}
+          onNotify={showToast}
           adminUserInput={adminUserInput}
           setAdminUserInput={setAdminUserInput}
           adminPassInput={adminPassInput}
@@ -1140,7 +1163,7 @@ function App() {
         {/* Fullscreen Overlay */}
         {overlayVisibleNow &&
           liveOverlay?.position === 'fullscreen' &&
-          (liveOverlay?.type === 'text' ? !!liveOverlay?.text : !!liveOverlay?.url) && (
+          hasRenderableOverlayContent && (
             <div
               className={`fixed inset-0 z-[150] flex items-center justify-center p-2 md:p-6 transition-opacity duration-200 backdrop-blur-sm ${
                 overlayAnim ? 'bg-slate-900/75 opacity-100' : 'bg-slate-900/0 opacity-0'
@@ -1159,8 +1182,8 @@ function App() {
                   type="button"
                   onClick={closeOverlayContent}
                   className="absolute top-4 right-4 z-[160] w-10 h-10 rounded-full glass-pill-dark text-white flex items-center justify-center hover:scale-105 transition-transform focus:outline-none"
-                  aria-label="Cerrar"
-                  title="Cerrar"
+                  aria-label={adminAuthed ? 'Pausar transmisión para oyentes' : 'Cerrar vista'}
+                  title={adminAuthed ? 'Pausar transmisión para oyentes' : 'Cerrar vista'}
                 >
                   <CloseIcon />
                 </button>
@@ -1171,7 +1194,6 @@ function App() {
                       key={liveOverlay.url}
                       src={liveOverlay.url}
                       alt=""
-                      crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         e.currentTarget.style.display = 'none';

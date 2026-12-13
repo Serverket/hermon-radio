@@ -6,10 +6,14 @@ import {
   extractStateMeta,
   applyOverlayAction,
   applyLegacyPut,
+  extractYoutubeId,
 } from './overlayState.js';
 
 const VDO_URL = 'https://vdo.ninja/?view=radiohermon_live&autoplay=1';
+const VDO_PUSH_URL = 'https://vdo.ninja/?webcam&quality=1&push=radiohermon_live';
 const YT_URL = 'https://youtu.be/dQw4w9WgXcQ';
+const YT_LIVE_URL = 'https://www.youtube.com/live/liveStream99?si=abc';
+const YT_SHORTS_URL = 'https://www.youtube.com/shorts/shortVid123';
 const IMG_URL = 'https://www.radiohermonfm.com/programs/regular/AlfayOmega.webp';
 
 test('PC 1 publishes VDO.ninja and PC 2 floats a Bible verse over the video without cutting the stream', () => {
@@ -158,7 +162,7 @@ test('set_visibility, set_position, stop_all, hydrateOverlayState, and legacy PU
   assert.equal(stopped.recentSources.length, 1); // preserved for 1-click relaunch
 });
 
-test('remove_recent on currently paused source clears active url/title completely (no ghost resume)', () => {
+test('remove_recent on paused VDO or paused Image with text clears url/text/title completely (no ghost resume)', () => {
   let state = createDefaultOverlayState();
   state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL, position: 'inline' }, 'pc-1');
   const vdoId = state.recentSources[0].id;
@@ -172,7 +176,163 @@ test('remove_recent on currently paused source clears active url/title completel
   state = applyOverlayAction(state, 'remove_recent', { id: vdoId }, 'pc-1');
   assert.equal(state.visible, false);
   assert.equal(state.url, '');
+  assert.equal(state.text, '');
   assert.equal(state.title, '');
   assert.equal(state.recentSources.length, 0);
   assert.equal(state.previousSource, null);
+
+  // Same for paused image that had overlay text
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'image', url: IMG_URL, text: 'Bienvenidos al culto', title: 'Culto' },
+    'pc-1'
+  );
+  const imgId = state.recentSources[0].id;
+  state = applyOverlayAction(state, 'set_visibility', { visible: false }, 'pc-1');
+  state = applyOverlayAction(state, 'remove_recent', { id: imgId }, 'pc-1');
+  assert.equal(state.visible, false);
+  assert.equal(state.url, '');
+  assert.equal(state.text, '');
+  assert.equal(state.title, '');
+  assert.equal(state.recentSources.length, 0);
+});
+
+test('clear_text on standalone Bible verse wipes text/title completely (no ghost paused verse) and never corrupts active media', () => {
+  let state = createDefaultOverlayState();
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { title: 'bible:Salmos 23:1', text: 'Salmos 23:1 (RVR1960)\nJehová es mi pastor' },
+    'pc-1'
+  );
+  assert.equal(state.visible, true);
+  assert.equal(state.type, 'text');
+
+  // Clearing standalone verse must wipe text so LiveBroadcastBar shows nothing paused
+  state = applyOverlayAction(state, 'clear_text', {}, 'pc-1');
+  assert.equal(state.visible, false);
+  assert.equal(state.text, '');
+  assert.equal(state.title, '');
+
+  // Stale clear_text while media is active without caption must NOT touch media
+  state = applyOverlayAction(state, 'publish_media', { type: 'image', url: IMG_URL, title: 'Anuncio' }, 'pc-1');
+  state = applyOverlayAction(state, 'clear_text', {}, 'pc-2');
+  assert.equal(state.visible, true);
+  assert.equal(state.type, 'image');
+  assert.equal(state.url, IMG_URL);
+  assert.equal(state.title, 'Anuncio');
+});
+
+test('set_visibility(true) on empty state throws instead of creating an empty live overlay', () => {
+  let state = createDefaultOverlayState();
+  assert.throws(() => applyOverlayAction(state, 'set_visibility', { visible: true }, 'pc-1'), /No hay transmisión/);
+
+  // Also fails after stop_all
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL }, 'pc-1');
+  state = applyOverlayAction(state, 'stop_all', {}, 'pc-1');
+  assert.throws(() => applyOverlayAction(state, 'set_visibility', { visible: true }, 'pc-2'), /No hay transmisión/);
+});
+
+test('publish_text rejects empty live text so it never accidentally wipes an active video stream', () => {
+  let state = createDefaultOverlayState();
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL }, 'pc-1');
+
+  assert.throws(
+    () => applyOverlayAction(state, 'publish_text', { text: '   ', visible: true, displayMode: 'replace' }, 'pc-2'),
+    /Escribe un texto/
+  );
+  // Original state remains untouched
+  assert.equal(state.visible, true);
+  assert.equal(state.url, VDO_URL);
+
+  // Over-video with visible:false clears only caption and keeps video live
+  state = applyOverlayAction(state, 'publish_text', { text: 'Hola', displayMode: 'over_video' }, 'pc-2');
+  assert.equal(state.caption.visible, true);
+  state = applyOverlayAction(state, 'publish_text', { text: '', visible: false, displayMode: 'over_video' }, 'pc-2');
+  assert.equal(state.visible, true);
+  assert.equal(state.url, VDO_URL);
+  assert.equal(state.caption.visible, false);
+});
+
+test('publish_media normalizes VDO push links to viewer URLs, parses YouTube /live/ and /shorts/, and rejects unsafe URLs', () => {
+  let state = createDefaultOverlayState();
+
+  // Push URL must NEVER be exposed to listeners; auto-converts to ?view=...&autoplay=1 and deduplicates
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_PUSH_URL }, 'pc-1');
+  assert.equal(state.url, VDO_URL);
+  assert.equal(state.recentSources[0].label, 'En Vivo · radiohermon_live');
+
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: 'vdo.ninja/?view=radiohermon_live' }, 'pc-2');
+  assert.equal(state.url, VDO_URL);
+  assert.equal(state.recentSources.length, 1);
+
+  // YouTube /live/, /shorts/, iframe embed, and protocol-less URLs
+  assert.equal(extractYoutubeId(YT_LIVE_URL), 'liveStream99');
+  assert.equal(extractYoutubeId(YT_SHORTS_URL), 'shortVid123');
+  assert.equal(extractYoutubeId('<iframe src="https://www.youtube.com/embed/abc123XYZ"></iframe>'), 'abc123XYZ');
+
+  state = applyOverlayAction(state, 'publish_media', { type: 'youtube', url: YT_LIVE_URL }, 'pc-2');
+  assert.equal(state.recentSources[0].label, 'YouTube · liveStream99');
+
+  state = applyOverlayAction(state, 'publish_media', { type: 'youtube', url: YT_SHORTS_URL }, 'pc-2');
+  assert.equal(state.recentSources[0].label, 'YouTube · shortVid123');
+
+  // Relative image path is allowed
+  state = applyOverlayAction(state, 'publish_media', { type: 'image', url: '/programs/regular/AlfayOmega.webp' }, 'pc-2');
+  assert.equal(state.url, '/programs/regular/AlfayOmega.webp');
+
+  // Dangerous or malformed URLs are rejected
+  assert.throws(() => applyOverlayAction(state, 'publish_media', { type: 'image', url: 'javascript:alert(1)' }, 'pc-1'));
+  assert.throws(() => applyOverlayAction(state, 'publish_media', { type: 'image', url: 'data:text/html,<h1>x</h1>' }, 'pc-1'));
+  assert.throws(() => applyOverlayAction(state, 'publish_media', { type: 'image', url: 'not a url' }, 'pc-1'));
+  assert.throws(() => applyOverlayAction(state, 'publish_media', { type: 'youtube', url: '   ' }, 'pc-1'));
+});
+
+test('clear_recent removes inactive recent sources and paused media while preserving any live stream', () => {
+  let state = createDefaultOverlayState();
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL }, 'pc-1');
+  state = applyOverlayAction(state, 'publish_media', { type: 'youtube', url: YT_URL }, 'pc-2');
+  state = applyOverlayAction(state, 'publish_media', { type: 'image', url: IMG_URL }, 'pc-2');
+  assert.equal(state.recentSources.length, 3);
+  assert.ok(state.previousSource);
+
+  // While image is LIVE, clear_recent keeps only the live image
+  state = applyOverlayAction(state, 'clear_recent', {}, 'pc-2');
+  assert.equal(state.visible, true);
+  assert.equal(state.url, IMG_URL);
+  assert.equal(state.previousSource, null);
+  assert.equal(state.recentSources.length, 1);
+  assert.equal(state.recentSources[0].url, IMG_URL);
+
+  // While media is PAUSED, clear_recent wipes both paused media and history completely
+  state = applyOverlayAction(state, 'set_visibility', { visible: false }, 'pc-2');
+  state = applyOverlayAction(state, 'clear_recent', {}, 'pc-2');
+  assert.equal(state.visible, false);
+  assert.equal(state.url, '');
+  assert.equal(state.recentSources.length, 0);
+});
+
+test('hydrateOverlayState never hydrates corrupt empty rows as visible and legacy PUT clears cleanly', () => {
+  const corruptText = hydrateOverlayState({ visible: true, type: 'text', text: '   ', url: '' });
+  assert.equal(corruptText.visible, false);
+
+  const corruptMedia = hydrateOverlayState({ visible: true, type: 'vdoninja', url: '' });
+  assert.equal(corruptMedia.visible, false);
+
+  let state = createDefaultOverlayState();
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL }, 'pc-1');
+  state = applyOverlayAction(state, 'publish_text', { text: 'Anuncio', displayMode: 'replace' }, 'pc-2');
+  assert.ok(state.previousSource);
+
+  // Legacy PUT hiding empty image clears previousSource too
+  state = applyLegacyPut(state, { visible: false, type: 'image', url: '' }, 'old-browser');
+  assert.equal(state.visible, false);
+  assert.equal(state.url, '');
+  assert.equal(state.previousSource, null);
+
+  // Legacy PUT hiding empty text clears cleanly without throwing
+  state = applyLegacyPut(state, { visible: false, type: 'text', text: '' }, 'old-browser');
+  assert.equal(state.visible, false);
+  assert.equal(state.text, '');
 });

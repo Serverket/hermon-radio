@@ -4,6 +4,8 @@ const VIDEO_TYPES = new Set(['vdoninja', 'youtube']);
 const ALLOWED_POSITIONS = ['inline', 'fullscreen'];
 const ALLOWED_FITS = ['contain', 'cover'];
 const MAX_RECENT_SOURCES = 5;
+const UNSAFE_PROTOCOL_RE = /^\s*(?:javascript|vbscript|file):/i;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|ico);base64,/i;
 
 const DEFAULT_CAPTION = {
   visible: false,
@@ -21,6 +23,12 @@ export function isMediaType(type) {
   return MEDIA_TYPES.has(type);
 }
 
+export function hasRenderableContent(state) {
+  if (!state || typeof state !== 'object') return false;
+  if (state.type === 'text') return Boolean(typeof state.text === 'string' && state.text.trim());
+  return Boolean(typeof state.url === 'string' && state.url.trim());
+}
+
 function stableSourceId(type, url) {
   const input = `${type}:${String(url || '').trim()}`;
   let hash = 5381;
@@ -33,11 +41,91 @@ function stableSourceId(type, url) {
 export function normalizeUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return '';
   let val = rawUrl.trim();
-  if (val.startsWith('<iframe') && val.includes('src="')) {
-    const match = val.match(/src="([^"]+)"/);
+  if (!val) return '';
+
+  if (/^<iframe\b/i.test(val)) {
+    const match = val.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
     if (match?.[1]) val = match[1].trim();
   }
+
+  if (UNSAFE_PROTOCOL_RE.test(val)) return '';
+  if (/^data:/i.test(val) && !SAFE_DATA_IMAGE_RE.test(val)) return '';
+
+  if (
+    !val.startsWith('/') &&
+    !/^https?:\/\//i.test(val) &&
+    !SAFE_DATA_IMAGE_RE.test(val) &&
+    !/\s/.test(val) &&
+    /^[a-z0-9.-]+\.[a-z]{2,}(?:[:/?#]|$)/i.test(val)
+  ) {
+    val = `https://${val}`;
+  }
+
   return val;
+}
+
+export function isValidMediaUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  const val = url.trim();
+  if (UNSAFE_PROTOCOL_RE.test(val)) return false;
+  if (val.startsWith('/')) return val.length > 1 && !val.startsWith('//');
+  if (SAFE_DATA_IMAGE_RE.test(val)) return true;
+  try {
+    const u = new URL(val);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return Boolean(u.hostname && (u.hostname.includes('.') || u.hostname === 'localhost'));
+  } catch {
+    return false;
+  }
+}
+
+export function extractYoutubeId(rawUrl) {
+  const clean = normalizeUrl(rawUrl);
+  if (!clean) return '';
+  try {
+    const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
+    const host = u.hostname.toLowerCase();
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      return u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    }
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      const fromQuery = u.searchParams.get('v');
+      if (fromQuery) return fromQuery.trim();
+      const parts = u.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((seg) => seg === 'embed' || seg === 'live' || seg === 'shorts' || seg === 'v');
+      if (markerIdx >= 0 && parts[markerIdx + 1]) return parts[markerIdx + 1].trim();
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return '';
+}
+
+export function normalizeMediaUrl(type, rawUrl) {
+  const clean = normalizeUrl(rawUrl);
+  if (!clean) return '';
+  if (type === 'vdoninja') {
+    try {
+      const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
+      if (u.hostname.includes('vdo.ninja') || u.hostname.includes('obs.ninja')) {
+        const pushId = u.searchParams.get('push');
+        const viewId = u.searchParams.get('view');
+        if (pushId && !viewId) {
+          const viewer = new URL(`${u.origin}${u.pathname}`);
+          viewer.searchParams.set('view', pushId);
+          viewer.searchParams.set('autoplay', '1');
+          return viewer.toString();
+        }
+        if (viewId && !u.searchParams.has('autoplay')) {
+          u.searchParams.set('autoplay', '1');
+          return u.toString();
+        }
+      }
+    } catch {
+      // Keep clean URL
+    }
+  }
+  return clean;
 }
 
 export function detectTypeFromUrl(type, url) {
@@ -45,7 +133,7 @@ export function detectTypeFromUrl(type, url) {
   if (safeType === 'text') return 'text';
   const clean = normalizeUrl(url);
   if (clean.includes('vdo.ninja') || clean.includes('obs.ninja')) return 'vdoninja';
-  if (clean.includes('youtube.com') || clean.includes('youtu.be')) return 'youtube';
+  if (clean.includes('youtube.com') || clean.includes('youtu.be') || clean.includes('youtube-nocookie.com')) return 'youtube';
   return safeType;
 }
 
@@ -66,16 +154,8 @@ export function deriveSourceLabel(source) {
   }
 
   if (type === 'youtube') {
-    try {
-      const u = new URL(cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanUrl}`);
-      const videoId =
-        u.hostname === 'youtu.be'
-          ? u.pathname.replace(/^\/+/, '').split('/')[0]
-          : u.searchParams.get('v') || u.pathname.split('/embed/')[1]?.split('/')[0];
-      if (videoId) return `YouTube · ${videoId}`;
-    } catch {
-      // Fallback below
-    }
+    const videoId = extractYoutubeId(cleanUrl);
+    if (videoId) return `YouTube · ${videoId}`;
     return 'Video YouTube';
   }
 
@@ -84,7 +164,7 @@ export function deriveSourceLabel(source) {
       return `Imagen · ${source.title.trim().slice(0, 28)}`;
     }
     try {
-      const u = new URL(cleanUrl);
+      const u = new URL(cleanUrl.startsWith('/') ? `https://radiohermonfm.com${cleanUrl}` : cleanUrl);
       const segment = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
       if (segment) return `Imagen · ${segment.slice(0, 28)}`;
     } catch {
@@ -111,8 +191,9 @@ function sanitizeCaption(input, fallback = DEFAULT_CAPTION) {
 
 export function createSourceSnapshot(input, nowIso = new Date().toISOString()) {
   if (!input || typeof input !== 'object') return null;
-  const url = normalizeUrl(input.url);
-  const type = detectTypeFromUrl(input.type, url);
+  const rawUrl = normalizeUrl(input.url);
+  const type = detectTypeFromUrl(input.type, rawUrl);
+  const url = normalizeMediaUrl(type, rawUrl);
   if (!isMediaType(type) || !url) return null;
 
   const title = typeof input.title === 'string' && !/^bible(?::|$)/i.test(input.title.trim()) ? input.title.trim() : '';
@@ -179,9 +260,11 @@ export function hydrateOverlayState(row) {
   if (!row || typeof row !== 'object') return base;
 
   const meta = row.state_meta && typeof row.state_meta === 'object' ? row.state_meta : {};
-  const url = normalizeUrl(row.url);
+  const rawUrl = normalizeUrl(row.url);
   const rawType = row.type === 'facebook' ? 'image' : row.type;
-  const type = ALLOWED_TYPES.includes(rawType) ? detectTypeFromUrl(rawType, url) : 'image';
+  const type = ALLOWED_TYPES.includes(rawType) ? detectTypeFromUrl(rawType, rawUrl) : 'image';
+  const url = type === 'text' ? '' : normalizeMediaUrl(type, rawUrl);
+  const text = typeof row.text === 'string' ? row.text : '';
 
   const updatedAt =
     row.updated_at instanceof Date
@@ -191,14 +274,14 @@ export function hydrateOverlayState(row) {
         : base.updated_at;
 
   const hydrated = {
-    visible: Boolean(row.visible),
+    visible: Boolean(row.visible && (type === 'text' ? text.trim() : url)),
     type,
-    url: type === 'text' ? '' : url,
+    url,
     position: ALLOWED_POSITIONS.includes(row.position) ? row.position : 'inline',
     fit: ALLOWED_FITS.includes(row.fit) ? row.fit : 'contain',
     source: 'url',
     title: typeof row.title === 'string' ? row.title : '',
-    text: typeof row.text === 'string' ? row.text : '',
+    text,
     bgColor: typeof (row.bg_color ?? row.bgColor) === 'string' ? row.bg_color ?? row.bgColor : base.bgColor,
     textColor: typeof (row.text_color ?? row.textColor) === 'string' ? row.text_color ?? row.textColor : base.textColor,
     updated_at: updatedAt,
@@ -294,13 +377,14 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
 
   switch (action) {
     case 'publish_media': {
-      const url = normalizeUrl(p.url !== undefined ? p.url : current.url);
-      const type = detectTypeFromUrl(p.type || current.type, url);
+      const rawUrl = normalizeUrl(p.url !== undefined ? p.url : current.url);
+      const type = detectTypeFromUrl(p.type || current.type, rawUrl);
       if (!isMediaType(type)) {
-        throw new Error('Invalid media type');
+        throw new Error('Tipo de medio no válido');
       }
-      if (!url) {
-        throw new Error('Media URL is required');
+      const url = normalizeMediaUrl(type, rawUrl);
+      if (!isValidMediaUrl(url)) {
+        throw new Error('Ingresa una URL válida para transmitir');
       }
 
       const position = ALLOWED_POSITIONS.includes(p.position) ? p.position : current.position;
@@ -400,6 +484,11 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       }
 
       // Mode 2: Full/inline text screen, preserving any currently live media source for 1-click return.
+      // Never wipe an active stream when trying to publish empty text.
+      if (visible && !trimmed) {
+        throw new Error('Escribe un texto o versículo para transmitir');
+      }
+
       // If we are already showing a text screen and publishing a 2nd verse, preserve the existing previousSource!
       const currentMediaSnap =
         current.visible && isMediaType(current.type) && current.url
@@ -419,7 +508,7 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
           url: '',
           position,
           title: trimmed ? title : '',
-          text,
+          text: trimmed ? text : '',
           bgColor,
           textColor,
           caption: { ...DEFAULT_CAPTION },
@@ -462,12 +551,25 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
         );
       }
 
-      // 3. Standalone text with no previous video: hide cleanly as before.
+      // 3. Standalone text with no previous video: wipe text/title completely so no ghost paused verse remains.
+      if (current.type === 'text') {
+        return finalizeState(
+          current,
+          {
+            visible: false,
+            text: '',
+            title: '',
+            caption: { ...DEFAULT_CAPTION },
+          },
+          actor,
+          nowIso
+        );
+      }
+
+      // 4. Stale clear_text while media is active/paused without caption: keep media untouched.
       return finalizeState(
         current,
         {
-          visible: false,
-          title: '',
           caption: { ...DEFAULT_CAPTION },
         },
         actor,
@@ -477,7 +579,7 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
 
     case 'restore_previous': {
       if (!current.previousSource) {
-        throw new Error('No previous source available to restore');
+        throw new Error('No hay origen anterior para recuperar');
       }
       return restoreSnapshot(current, current.previousSource, actor, nowIso);
     }
@@ -486,7 +588,7 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       const id = typeof p.id === 'string' ? p.id.trim() : '';
       const target = current.recentSources.find((item) => item.id === id);
       if (!target) {
-        throw new Error('Recent source not found');
+        throw new Error('Esa fuente ya no está en recientes');
       }
       return restoreSnapshot(current, target, actor, nowIso);
     }
@@ -503,6 +605,7 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
           {
             visible: false,
             url: '',
+            text: '',
             title: '',
             caption: { ...DEFAULT_CAPTION },
             recentSources,
@@ -515,14 +618,36 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       return finalizeState(current, { recentSources, previousSource }, actor, nowIso);
     }
 
+    case 'clear_recent': {
+      const activeSnap =
+        current.visible && isMediaType(current.type) && current.url
+          ? createSourceSnapshot(current, nowIso)
+          : null;
+      const recentSources = activeSnap ? [activeSnap] : [];
+      const isPausedMedia = !current.visible && isMediaType(current.type) && Boolean(current.url);
+      return finalizeState(
+        current,
+        {
+          ...(isPausedMedia ? { url: '', text: '', title: '', caption: { ...DEFAULT_CAPTION } } : {}),
+          previousSource: null,
+          recentSources,
+        },
+        actor,
+        nowIso
+      );
+    }
+
     case 'set_visibility': {
       const visible = Boolean(p.visible);
+      if (visible && !hasRenderableContent(current)) {
+        throw new Error('No hay transmisión cargada para reanudar');
+      }
       return finalizeState(current, { visible }, actor, nowIso);
     }
 
     case 'set_position': {
       if (!ALLOWED_POSITIONS.includes(p.position)) {
-        throw new Error('Invalid position');
+        throw new Error('Modo de pantalla no válido');
       }
       return finalizeState(current, { position: p.position }, actor, nowIso);
     }
@@ -572,12 +697,33 @@ export function applyLegacyPut(currentState, body = {}, actor = '', nowIso = new
   const visible = Boolean(b.visible);
 
   if (finalType === 'text') {
+    const text = typeof b.text === 'string' ? b.text : current.text;
+    const trimmed = text.trim();
+    if (!visible || !trimmed) {
+      return finalizeState(
+        current,
+        {
+          visible: false,
+          type: 'text',
+          url: '',
+          position: ALLOWED_POSITIONS.includes(b.position) ? b.position : current.position,
+          title: '',
+          text: trimmed ? text : '',
+          bgColor: typeof b.bgColor === 'string' && b.bgColor.trim() ? b.bgColor.trim() : current.bgColor,
+          textColor: typeof b.textColor === 'string' && b.textColor.trim() ? b.textColor.trim() : current.textColor,
+          caption: { ...DEFAULT_CAPTION },
+          previousSource: trimmed ? current.previousSource : null,
+        },
+        actor,
+        nowIso
+      );
+    }
     return applyOverlayAction(
       current,
       'publish_text',
       {
-        visible,
-        text: typeof b.text === 'string' ? b.text : current.text,
+        visible: true,
+        text,
         title: typeof b.title === 'string' ? b.title : current.title,
         bgColor: typeof b.bgColor === 'string' ? b.bgColor : current.bgColor,
         textColor: typeof b.textColor === 'string' ? b.textColor : current.textColor,
@@ -589,7 +735,7 @@ export function applyLegacyPut(currentState, body = {}, actor = '', nowIso = new
     );
   }
 
-  if (!rawUrl) {
+  if (!rawUrl || !isValidMediaUrl(normalizeMediaUrl(finalType, rawUrl))) {
     return finalizeState(
       current,
       {
@@ -603,6 +749,7 @@ export function applyLegacyPut(currentState, body = {}, actor = '', nowIso = new
         bgColor: typeof b.bgColor === 'string' ? b.bgColor : current.bgColor,
         textColor: typeof b.textColor === 'string' ? b.textColor : current.textColor,
         caption: { ...DEFAULT_CAPTION },
+        previousSource: null,
       },
       actor,
       nowIso
