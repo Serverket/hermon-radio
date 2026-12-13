@@ -56,10 +56,12 @@ export default function LiveBroadcastBar({
 
   const activeLabel = getOverlayDisplayLabel(liveOverlay);
   const nextPosition = liveOverlay?.position === 'fullscreen' ? 'inline' : 'fullscreen';
+  const showStatusRow = isLive || hasContent || Boolean(previousSource);
 
   return (
     <div className="glass-inner rounded-2xl p-3 space-y-2.5 border border-amber-500/20 dark:border-amber-400/15">
       {/* Row 1: Active Live Status & 1-Click Remote Controls */}
+      {showStatusRow && (
       <div className={`flex gap-2 ${isVertical ? 'flex-col' : 'flex-wrap items-center justify-between'}`}>
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
           {isLive ? (
@@ -153,24 +155,33 @@ export default function LiveBroadcastBar({
             </button>
           )}
 
-          {(isLive || previousSource) && (
+          {(isLive || hasContent || previousSource) && (
             <button
               type="button"
               disabled={busy}
               onClick={onStopAll}
-              title="Detener transmisión actual (conserva fuentes recientes)"
+              title={
+                isLive
+                  ? 'Detener transmisión actual (conserva fuentes recientes)'
+                  : 'Quitar transmisión en pausa'
+              }
               className="glass-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-red-600 dark:text-red-400 hover:bg-red-500/10 inline-flex items-center gap-1 disabled:opacity-50"
             >
-              <StopIcon className="w-3 h-3" />
-              Detener
+              {isLive ? <StopIcon className="w-3 h-3" /> : <CloseIcon className="w-3 h-3" />}
+              {isLive ? 'Detener' : 'Quitar'}
             </button>
           )}
         </div>
       </div>
+      )}
 
       {/* Row 2: Intuitive Recent Sources Switcher */}
       {recentSources.length > 0 && (
-        <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-1.5">
+        <div
+          className={`${
+            showStatusRow ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
+          } space-y-1.5`}
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Fuentes recientes · clic para activar

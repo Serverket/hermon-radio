@@ -152,6 +152,27 @@ test('set_visibility, set_position, stop_all, hydrateOverlayState, and legacy PU
 
   const stopped = applyOverlayAction(hydrated, 'stop_all', {}, 'pc-2');
   assert.equal(stopped.visible, false);
+  assert.equal(stopped.url, '');
+  assert.equal(stopped.text, '');
   assert.equal(stopped.previousSource, null);
   assert.equal(stopped.recentSources.length, 1); // preserved for 1-click relaunch
+});
+
+test('remove_recent on currently paused source clears active url/title completely (no ghost resume)', () => {
+  let state = createDefaultOverlayState();
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: VDO_URL, position: 'inline' }, 'pc-1');
+  const vdoId = state.recentSources[0].id;
+
+  // Pause stream (keeps url for Reanudar)
+  state = applyOverlayAction(state, 'set_visibility', { visible: false }, 'pc-1');
+  assert.equal(state.visible, false);
+  assert.equal(state.url, VDO_URL);
+
+  // Clicking X (remove_recent) on that paused stream must wipe it completely
+  state = applyOverlayAction(state, 'remove_recent', { id: vdoId }, 'pc-1');
+  assert.equal(state.visible, false);
+  assert.equal(state.url, '');
+  assert.equal(state.title, '');
+  assert.equal(state.recentSources.length, 0);
+  assert.equal(state.previousSource, null);
 });

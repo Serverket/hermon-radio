@@ -495,6 +495,23 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       const id = typeof p.id === 'string' ? p.id.trim() : '';
       const recentSources = current.recentSources.filter((item) => item.id !== id);
       const previousSource = current.previousSource?.id === id ? null : current.previousSource;
+      const currentSnap = createSourceSnapshot(current, nowIso);
+      const removesCurrent = Boolean(id && currentSnap && currentSnap.id === id);
+      if (removesCurrent) {
+        return finalizeState(
+          current,
+          {
+            visible: false,
+            url: '',
+            title: '',
+            caption: { ...DEFAULT_CAPTION },
+            recentSources,
+            previousSource,
+          },
+          actor,
+          nowIso
+        );
+      }
       return finalizeState(current, { recentSources, previousSource }, actor, nowIso);
     }
 
@@ -526,6 +543,8 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
         current,
         {
           visible: false,
+          url: '',
+          text: '',
           title: '',
           caption: { ...DEFAULT_CAPTION },
           previousSource: null,
