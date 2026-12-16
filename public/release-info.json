@@ -1,5 +1,5 @@
 {
-  "version": "3.3.1",
-  "note": "Vercel Web Analytics integration — audience measurement, deferred post-DCL script, zero render-blocking",
-  "date": "2026-12-16T20:10:01.887Z"
+  "version": "3.3.2",
+  "note": "Open Graph meta tags for rich link previews — cover, title and description for Telegram/social crawlers",
+  "date": "2026-12-16T22:18:01.283Z"
 }
