@@ -1,7 +1,7 @@
 {
   "name": "hermon-radio",
   "private": true,
-  "version": "3.3.0",
+  "version": "3.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,7 @@
     "test": "npm --prefix backend test && node --test src/utils/*.test.js"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "aos": "^2.3.4",
     "moment": "^2.29.4",
     "qrcode": "^1.5.4",

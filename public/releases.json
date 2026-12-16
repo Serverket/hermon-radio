@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.3.0",
-    "note": "Multi-device live video control, hybrid text/Bible overlays, and recent source recovery"
+    "version": "3.3.1",
+    "note": "Vercel Web Analytics integration — audience measurement, deferred post-DCL script, zero render-blocking"
   },
   "history": [
+    {
+      "version": "3.3.0",
+      "note": "Multi-device live video control, hybrid text/Bible overlays, and recent source recovery"
+    },
     {
       "version": "3.2.0",
       "note": "Dynamic program schedule API with live PWA synchronization"
