@@ -468,6 +468,26 @@ export const defaultProgramas = {
       "type": "regular"
     },
     {
+      "id": "sermon-pastoral",
+      "name": "Sermón Pastoral",
+      "header": "Estás en sintonía de",
+      "description": "Palabra y enseñanza pastoral en vivo desde Iglesia Evangélica Hermón con el Pastor Nelgar Rondón · Transcripción en vivo disponible",
+      "whatsapp": "",
+      "image": "/programs/regular/SermonPastoral.webp",
+      "images": [],
+      "ads": [],
+      "slots": [
+        {
+          "day": 0,
+          "time": "11:00",
+          "duration": 60
+        }
+      ],
+      "active": true,
+      "type": "regular",
+      "conductor": "Pastor Nelgar Rondón"
+    },
+    {
       "id": "seguidores-de-cristo",
       "name": "Seguidores de Cristo",
       "header": "Estás en sintonía de",

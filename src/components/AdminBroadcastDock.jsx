@@ -31,6 +31,7 @@ import {
 } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 import LiveBroadcastBar from './LiveBroadcastBar';
+import RecordingsLibraryTab from './RecordingsLibraryTab';
 
 const DOCK_EDGE_KEY = 'hermon_admin_dock_edge';
 const VALID_EDGES = ['top', 'bottom', 'left', 'right'];
@@ -51,6 +52,7 @@ const SOURCE_OPTIONS = [
   { id: 'text', label: 'Texto', icon: TextIcon },
   { id: 'youtube', label: 'YouTube', icon: YouTubeIcon },
   { id: 'vdoninja', label: 'En Vivo', icon: VideoCamIcon },
+  { id: 'recordings', label: 'Grabaciones', icon: ArchiveIcon },
 ];
 
 function readStoredEdge() {
@@ -211,9 +213,18 @@ const AdminBroadcastDock = ({
   onOpenBible,
   recordingSnapshot = null,
   recordingBusy = false,
+  sermonTranscript = null,
+  sermonTranscriptBusy = false,
+  programs = [],
+  currentProgramName = '',
   onStartRecording,
   onStopRecording,
-  onOpenRecordings,
+  onStartSermonTranscript,
+  onStopSermonTranscript,
+  onUpdateRecording,
+  onDeleteRecording,
+  onDownloadRecording,
+  onRefreshRecordings,
 }) => {
   const [edge, setEdge] = useState(readStoredEdge);
   const [dragState, setDragState] = useState('idle'); // 'idle' | 'pressing' | 'dragging' | 'snapping'
@@ -221,6 +232,7 @@ const AdminBroadcastDock = ({
   const [previewEdge, setPreviewEdge] = useState(edge);
   const [honeypot, setHoneypot] = useState('');
   const [textDisplayMode, setTextDisplayMode] = useState('over_video');
+  const [isRecordingsTab, setIsRecordingsTab] = useState(false);
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [lockedCameraPushUrl, setLockedCameraPushUrl] = useState('');
   const dockRef = useRef(null);
@@ -441,6 +453,11 @@ const AdminBroadcastDock = ({
       ...(fields.text !== undefined && !hasScriptureHeaderLine(fields.text) ? { title: '' } : {}),
     }));
   const selectSourceType = (nextType) => {
+    if (nextType === 'recordings') {
+      setIsRecordingsTab(true);
+      return;
+    }
+    setIsRecordingsTab(false);
     setDraftOverlay((o) => {
       if (nextType === 'text' && o.type !== 'text') {
         const hadStaleBible = isBibleOverlayText(o.text, o.title);
@@ -458,6 +475,31 @@ const AdminBroadcastDock = ({
       return { ...o, type: nextType };
     });
   };
+
+  const publishVdoLive = async ({ withRecording = false, visible = true } = {}) => {
+    if (customVdoLink.trim() && !isSafeMediaUrl(vdoPair.viewUrl)) {
+      onNotify?.('Ingresa un enlace válido de VDO.ninja', 'error');
+      return;
+    }
+    const saved = await dispatchOverlayAction(
+      'publish_media',
+      {
+        type: 'vdoninja',
+        url: vdoPair.viewUrl,
+        position: draftOverlay.position,
+        visible,
+      },
+      visible
+        ? withRecording
+          ? 'Video en vivo al aire · iniciando grabación'
+          : 'Video en vivo al aire'
+        : 'Video guardado en pausa (oculto)'
+    );
+    if (saved && withRecording && !activeRec) {
+      await onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live' });
+    }
+  };
+
   const renderBibleButton = (sizeClass) =>
     adminAuthed && (
       <button
@@ -468,22 +510,6 @@ const AdminBroadcastDock = ({
         className={`${sizeClass} rounded-xl glass-pill flex items-center justify-center text-slate-600 dark:text-slate-200 hover-accent-icon focus:outline-none focus:ring-2 focus:ring-amber-400`}
       >
         <BookIcon className="w-4 h-4" />
-      </button>
-    );
-
-  const renderRecordingsButton = (sizeClass) =>
-    adminAuthed && (
-      <button
-        type="button"
-        onClick={onOpenRecordings}
-        aria-label="Biblioteca interna de grabaciones"
-        title={activeRec ? 'Grabación en curso · Abrir Biblioteca' : 'Biblioteca de Grabaciones (interna)'}
-        className={`relative ${sizeClass} rounded-xl glass-pill flex items-center justify-center text-slate-600 dark:text-slate-200 hover-accent-icon focus:outline-none focus:ring-2 focus:ring-amber-400`}
-      >
-        <ArchiveIcon className="w-4 h-4" />
-        {activeRec && (
-          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-600 border-2 border-white dark:border-slate-900 animate-pulse" />
-        )}
       </button>
     );
 
@@ -543,11 +569,18 @@ const AdminBroadcastDock = ({
     return 'opacity-0 -translate-y-4 scale-95';
   };
 
-  const renderDockContent = () => (
+  const renderDockContent = () => {
+    const activeTabId = isRecordingsTab ? 'recordings' : draftOverlay.type;
+    const recordingsCount = recordingSnapshot?.recordings?.length || 0;
+
+    return (
     <div className="space-y-4">
-      {/* Live Synchronized Status & Recent Sources Bar (PC 1 <-> PC 2) */}
+      {/* Live Synchronized Status, Recording Pill & Recent Sources Bar (PC 1 <-> PC 2) */}
       <LiveBroadcastBar
         liveOverlay={liveOverlay}
+        activeRecording={activeRec}
+        recElapsedSec={recElapsedSec}
+        recordingBusy={recordingBusy}
         busy={overlayBusy}
         isVertical={isVertical}
         onToggleVisible={(visible) =>
@@ -577,88 +610,10 @@ const AdminBroadcastDock = ({
         onStopAll={() =>
           dispatchOverlayAction('stop_all', {}, isLiveOnAir ? 'Transmisión detenida' : 'Transmisión en pausa quitada')
         }
+        onStopRecording={onStopRecording}
       />
 
-      {/* Compact Internal Program Recording Bar (Auto-detects active program + MediaMTX WHIP Video + Icecast Audio) */}
-      <div
-        className={`glass-inner rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
-          activeRec ? 'ring-1 ring-red-500/40 bg-red-500/[0.06] dark:bg-red-500/[0.09]' : ''
-        }`}
-      >
-        {activeRec ? (
-          <>
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span className="relative flex h-2.5 w-2.5 flex-shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600" />
-              </span>
-              <span className="text-[11px] font-extrabold text-red-600 dark:text-red-400 whitespace-nowrap">
-                {activeRec.status === 'processing' ? 'Guardando…' : `REC ${formatRecTimer(recElapsedSec)}`}
-              </span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                {activeRec.hasVideo ? 'Video + Audio' : 'Solo Audio'}
-              </span>
-              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
-                {activeRec.title}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                type="button"
-                disabled={recordingBusy || activeRec.status === 'processing'}
-                onClick={onStopRecording}
-                className="px-2.5 py-1 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold flex items-center gap-1 disabled:opacity-50"
-              >
-                <StopIcon className="w-3 h-3" />
-                Detener
-              </button>
-              <button
-                type="button"
-                onClick={onOpenRecordings}
-                className="glass-pill px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1"
-              >
-                <ArchiveIcon className="w-3.5 h-3.5" />
-                <span>Biblioteca</span>
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 min-w-0">
-              <RecordDotIcon className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
-              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
-                Grabación comprimida (Audio + Video)
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                type="button"
-                disabled={recordingBusy}
-                onClick={() => onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live' })}
-                className="px-2.5 py-1 rounded-xl bg-red-600/90 hover:bg-red-600 text-white text-[11px] font-extrabold flex items-center gap-1 shadow-sm disabled:opacity-50"
-                title="Iniciar grabación del programa actual (auto-detectado por horario)"
-              >
-                <RecordDotIcon className="w-3 h-3" />
-                Grabar
-              </button>
-              <button
-                type="button"
-                onClick={onOpenRecordings}
-                className="glass-pill px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1"
-                title="Abrir biblioteca interna de grabaciones"
-              >
-                <ArchiveIcon className="w-3.5 h-3.5" />
-                <span>
-                  Biblioteca
-                  {recordingSnapshot?.recordings?.length ? ` (${recordingSnapshot.recordings.length})` : ''}
-                </span>
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Row 1: Source Type + Display Position + Fit */}
+      {/* Row 1: Unified Tabs (Imagen | Texto | YouTube | En Vivo | Grabaciones) + Position/Fit */}
       <div className={isVertical ? 'space-y-2.5' : 'flex flex-wrap items-center gap-3'}>
         <div
           className={`glass-inner p-1 rounded-2xl ${
@@ -667,26 +622,36 @@ const AdminBroadcastDock = ({
         >
           {SOURCE_OPTIONS.map((opt) => {
             const IconComp = opt.icon;
+            const isActiveTab = activeTabId === opt.id;
+            const isRecTab = opt.id === 'recordings';
             return (
               <button
                 key={opt.id}
                 type="button"
                 title={opt.label}
                 onClick={() => selectSourceType(opt.id)}
-                className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                  draftOverlay.type === opt.id
+                className={`relative flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                  isVertical && isRecTab ? 'col-span-2' : ''
+                } ${
+                  isActiveTab
                     ? 'btn-opal-gold'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/5'
                 }`}
               >
                 <IconComp />
                 <span>{opt.label}</span>
+                {isRecTab && activeRec && (
+                  <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+                )}
+                {isRecTab && !activeRec && recordingsCount > 0 && (
+                  <span className="text-[10px] opacity-75">({recordingsCount})</span>
+                )}
               </button>
             );
           })}
         </div>
 
-        {!isTextOverVideoMode && (
+        {!isRecordingsTab && !isTextOverVideoMode && (
           <>
             {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
             <OverlayPositionControls
@@ -697,7 +662,7 @@ const AdminBroadcastDock = ({
           </>
         )}
 
-        {draftOverlay.type === 'image' && (
+        {!isRecordingsTab && draftOverlay.type === 'image' && (
           <>
             {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
             <div
@@ -734,7 +699,29 @@ const AdminBroadcastDock = ({
 
       {/* Content Inputs */}
       <div className="space-y-3">
-        {draftOverlay.type === 'text' && (
+        {isRecordingsTab && (
+          <RecordingsLibraryTab
+            snapshot={recordingSnapshot}
+            busy={recordingBusy}
+            recElapsedSec={recElapsedSec}
+            programs={programs}
+            currentProgramName={currentProgramName}
+            defaultStreamId={vdoPair.streamId || 'radiohermon_live'}
+            isVertical={isVertical}
+            sermonTranscript={sermonTranscript}
+            sermonTranscriptBusy={sermonTranscriptBusy}
+            onStartRecording={onStartRecording}
+            onStopRecording={onStopRecording}
+            onStartSermonTranscript={onStartSermonTranscript}
+            onStopSermonTranscript={onStopSermonTranscript}
+            onUpdateRecording={onUpdateRecording}
+            onDeleteRecording={onDeleteRecording}
+            onDownloadRecording={onDownloadRecording}
+            onRefresh={onRefreshRecordings}
+          />
+        )}
+
+        {!isRecordingsTab && draftOverlay.type === 'text' && (
           <div className="space-y-3">
             <OverlayTextFields value={draftOverlay} onChange={updatePlainTextFields} />
             {hasLiveVideo && (
@@ -776,7 +763,7 @@ const AdminBroadcastDock = ({
           </div>
         )}
 
-        {draftOverlay.type === 'image' && (
+        {!isRecordingsTab && draftOverlay.type === 'image' && (
           <div className={`grid grid-cols-1 gap-3 ${!isVertical ? 'lg:grid-cols-2' : ''}`}>
             <div>
               <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
@@ -829,7 +816,7 @@ const AdminBroadcastDock = ({
         )}
 
         {/* Kept mounted (hidden via CSS when on another tab) so local VDO.ninja camera push never drops */}
-        <div className={draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
+        <div className={!isRecordingsTab && draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Transmisión en Vivo (VDO.ninja)
@@ -919,42 +906,73 @@ const AdminBroadcastDock = ({
                   }`}
                 >
                   {isThisVdoLive ? (
-                    <button
-                      type="button"
-                      disabled={overlayBusy}
-                      onClick={() => dispatchOverlayAction('set_visibility', { visible: false }, 'Transmisión en pausa')}
-                      className="px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
-                      title="Pausar Transmisión"
-                    >
-                      Pausar
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={overlayBusy}
+                        onClick={() => dispatchOverlayAction('set_visibility', { visible: false }, 'Transmisión en pausa')}
+                        className="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                        title="Pausar Transmisión"
+                      >
+                        Pausar
+                      </button>
+                      {activeRec ? (
+                        <button
+                          type="button"
+                          disabled={recordingBusy || activeRec.status === 'processing'}
+                          onClick={onStopRecording}
+                          className="px-3 py-1.5 rounded-full bg-red-600/90 hover:bg-red-500 text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 disabled:opacity-50"
+                          title="Detener y guardar grabación sin cortar el video en vivo"
+                        >
+                          <StopIcon className="w-3 h-3" />
+                          <span>REC {formatRecTimer(recElapsedSec)}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={recordingBusy}
+                          onClick={() => onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live' })}
+                          className="px-3 py-1.5 rounded-full bg-red-600/90 hover:bg-red-500 text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 disabled:opacity-50"
+                          title="Grabar esta transmisión (Video + Audio)"
+                        >
+                          <RecordDotIcon className="w-3 h-3" />
+                          <span>Grabar</span>
+                        </button>
+                      )}
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={overlayBusy}
-                      onClick={() =>
-                        dispatchOverlayAction(
-                          'publish_media',
-                          {
-                            type: 'vdoninja',
-                            url: vdoPair.viewUrl,
-                            position: draftOverlay.position,
-                            visible: true,
-                          },
-                          'Video en vivo al aire'
-                        )
-                      }
-                      className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
-                      title="Transmitir En Vivo"
-                    >
-                      Transmitir
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={overlayBusy}
+                        onClick={() => publishVdoLive({ withRecording: false, visible: true })}
+                        className="px-3 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                        title="Solo transmitir en vivo"
+                      >
+                        Transmitir
+                      </button>
+                      {!activeRec && (
+                        <button
+                          type="button"
+                          disabled={overlayBusy || recordingBusy}
+                          onClick={() => publishVdoLive({ withRecording: true, visible: true })}
+                          className="px-3 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 disabled:opacity-50"
+                          title="Transmitir en vivo y grabar comprimido (Video + Audio)"
+                        >
+                          <RecordDotIcon className="w-3 h-3" />
+                          <span>{isVertical ? '+ Grabar' : 'Transmitir y Grabar'}</span>
+                        </button>
+                      )}
+                    </>
                   )}
 
                   <button
                     type="button"
                     disabled={overlayBusy}
                     onClick={async () => {
+                      const shouldStopRec =
+                        Boolean(activeRec && activeRec.status === 'recording') &&
+                        window.confirm('También hay una grabación en curso. ¿Detener y guardar la grabación también?');
                       setCameraTabOpen(false);
                       setExternalMode(false);
                       if (cameraWindow.current) {
@@ -963,6 +981,9 @@ const AdminBroadcastDock = ({
                       }
                       if (isThisVdoLive) {
                         await dispatchOverlayAction('stop_all', {}, 'Cámara cerrada y transmisión detenida');
+                      }
+                      if (shouldStopRec) {
+                        await onStopRecording?.();
                       }
                     }}
                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow flex-shrink-0 disabled:opacity-50"
@@ -1003,7 +1024,7 @@ const AdminBroadcastDock = ({
           )}
         </div>
 
-        {draftOverlay.type === 'youtube' && (
+        {!isRecordingsTab && draftOverlay.type === 'youtube' && (
           <div>
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
               URL de YouTube
@@ -1029,8 +1050,8 @@ const AdminBroadcastDock = ({
         )}
       </div>
 
-      {/* Actions Footer */}
-      {draftOverlay.type === 'vdoninja' ? (
+      {/* Actions Footer (hidden on Grabaciones tab since actions live inline inside the tab) */}
+      {isRecordingsTab ? null : draftOverlay.type === 'vdoninja' ? (
         <details className="group glass-inner rounded-2xl overflow-hidden">
           <summary className="flex items-center justify-between gap-2 p-3 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200 select-none">
             <span>Controles Manuales (Link VDO.ninja / Visible / Transmitir)</span>
@@ -1079,27 +1100,21 @@ const AdminBroadcastDock = ({
                 <button
                   type="button"
                   disabled={overlayBusy}
-                  onClick={() => {
-                    if (customVdoLink.trim() && !isSafeMediaUrl(vdoPair.viewUrl)) {
-                      onNotify?.('Ingresa un enlace válido de VDO.ninja', 'error');
-                      return;
-                    }
-                    const willPublishLive = draftOverlay.visible !== false;
-                    dispatchOverlayAction(
-                      'publish_media',
-                      {
-                        type: 'vdoninja',
-                        url: vdoPair.viewUrl,
-                        position: draftOverlay.position,
-                        visible: willPublishLive,
-                      },
-                      willPublishLive ? 'Video en vivo al aire' : 'Video guardado en pausa (oculto)'
-                    );
-                  }}
+                  onClick={() => publishVdoLive({ withRecording: false, visible: draftOverlay.visible !== false })}
                   className="btn-opal-gold px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <SendIcon /> {draftOverlay.visible !== false ? 'Transmitir' : 'Guardar en pausa'}
                 </button>
+                {draftOverlay.visible !== false && !activeRec && (
+                  <button
+                    type="button"
+                    disabled={overlayBusy || recordingBusy}
+                    onClick={() => publishVdoLive({ withRecording: true, visible: true })}
+                    className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RecordDotIcon className="w-3.5 h-3.5" /> Transmitir y Grabar
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1193,7 +1208,8 @@ const AdminBroadcastDock = ({
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -1292,7 +1308,8 @@ const AdminBroadcastDock = ({
               {adminAuthed &&
                 SOURCE_OPTIONS.map((opt) => {
                   const IconComp = opt.icon;
-                  const active = draftOverlay.type === opt.id;
+                  const active = (isRecordingsTab ? 'recordings' : draftOverlay.type) === opt.id;
+                  const showRecDot = opt.id === 'recordings' && Boolean(activeRec);
                   return (
                     <button
                       key={opt.id}
@@ -1303,20 +1320,22 @@ const AdminBroadcastDock = ({
                         selectSourceType(opt.id);
                         setAdminMinimized(false);
                       }}
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all ${
+                      className={`relative w-10 h-10 rounded-2xl flex items-center justify-center transition-all ${
                         active
                           ? 'btn-opal-gold shadow-sm'
                           : 'glass-pill text-slate-600 dark:text-slate-300 hover:scale-105'
                       }`}
                     >
                       <IconComp />
+                      {showRecDot && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-600 border-2 border-white dark:border-slate-900 animate-pulse" />
+                      )}
                     </button>
                   );
                 })}
 
               {adminAuthed && <div className="w-6 h-px bg-slate-200/80 dark:bg-white/10" />}
               {renderBibleButton('w-9 h-9')}
-              {renderRecordingsButton('w-9 h-9')}
 
               <button
                 type="button"
@@ -1399,7 +1418,6 @@ const AdminBroadcastDock = ({
                 }`}
               >
                 {renderBibleButton('w-8 h-8')}
-                {renderRecordingsButton('w-8 h-8')}
                 <button
                   type="button"
                   onClick={() => setAdminMinimized(!adminMinimized)}

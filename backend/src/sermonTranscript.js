@@ -1,0 +1,712 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import {
+  extractBibleReferences,
+  extractBibleCitationsDetailed,
+} from './bibleCitations.js';
+
+export { extractBibleReferences, extractBibleCitationsDetailed };
+
+export const DEFAULT_WHISPER_MODEL = 'openai/whisper-large-v3';
+export const DEFAULT_SUMMARY_MODEL = 'deepseek-ai/DeepSeek-V4.1-Flash';
+export const DEFAULT_TOGETHER_BASE = 'https://api.together.xyz/v1';
+export const DEFAULT_PREACHER = 'Pastor Nelgar Rondón';
+export const DEFAULT_SERMON_PROGRAM_ID = 'sermon-pastoral';
+export const DEFAULT_CHUNK_SECONDS = 20;
+export const DEFAULT_MAX_HISTORY = 24;
+
+const CARACAS_TZ = 'America/Caracas';
+const DAY_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+// Common Whisper hallucinations on music / silence in Spanish broadcasts
+const HALLUCINATION_PATTERNS = [
+  /^subt[ií]tulos\s+(realizados|hechos|por|de)/i,
+  /amara\.org/i,
+  /^gracias por ver/i,
+  /^suscr[ií]bete/i,
+  /^nos vemos en el pr[oó]ximo/i,
+  /^\(?m[uú]sica\)?\.?$/i,
+  /^\[m[uú]sica\]$/i,
+  /^\(?aplausos\)?\.?$/i,
+  /^\(?silencio\)?\.?$/i,
+  /^\.+$/,
+];
+
+export function cleanTranscriptChunk(rawText = '') {
+  const cleaned = String(rawText || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\[(?:m[uú]sica|aplausos|risas|silencio)\]/gi, '')
+    .trim();
+  if (!cleaned || cleaned.length < 3) return '';
+  for (const re of HALLUCINATION_PATTERNS) {
+    if (re.test(cleaned)) return '';
+  }
+  // Drop degenerate single-word repetition ("amén amén amén amén amén amén")
+  const words = cleaned.toLowerCase().split(/\s+/);
+  if (words.length >= 6 && new Set(words).size <= 2) return '';
+  return cleaned;
+}
+
+export function getCaracasParts(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: CARACAS_TZ,
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+      .formatToParts(date)
+      .map((p) => [p.type, p.value])
+  );
+  const hour = Number(parts.hour) % 24;
+  const minute = Number(parts.minute);
+  return {
+    day: DAY_MAP[parts.weekday] ?? 0,
+    hour,
+    minute,
+    minutes: hour * 60 + minute,
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+  };
+}
+
+export function isSermonScheduleWindow(
+  date = new Date(),
+  { day = 0, startTime = '11:00', durationMin = 60 } = {}
+) {
+  const parts = getCaracasParts(date);
+  if (parts.day !== Number(day)) return false;
+  const [sh, sm] = String(startTime || '11:00').split(':').map(Number);
+  const start = sh * 60 + (sm || 0);
+  const end = start + Math.max(5, Number(durationMin) || 60);
+  return parts.minutes >= start && parts.minutes < end;
+}
+
+export function formatCaracasSermonTitle(date = new Date()) {
+  const formatted = new Intl.DateTimeFormat('es-VE', {
+    timeZone: CARACAS_TZ,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+  return `Sermón Pastoral · ${formatted}`;
+}
+
+export function buildSermonFfmpegArgs({ streamUrl, outputPattern, chunkSeconds = DEFAULT_CHUNK_SECONDS }) {
+  return [
+    '-nostdin',
+    '-hide_banner',
+    '-loglevel', 'warning',
+    '-reconnect', '1',
+    '-reconnect_streamed', '1',
+    '-reconnect_delay_max', '5',
+    '-i', streamUrl,
+    '-vn',
+    '-ac', '1',
+    '-ar', '16000',
+    '-c:a', 'libmp3lame',
+    '-b:a', '32k',
+    '-f', 'segment',
+    '-segment_time', String(Math.max(8, Number(chunkSeconds) || DEFAULT_CHUNK_SECONDS)),
+    '-reset_timestamps', '1',
+    outputPattern,
+  ];
+}
+
+export async function transcribeChunkWithTogether({
+  apiKey,
+  apiBase = DEFAULT_TOGETHER_BASE,
+  model = DEFAULT_WHISPER_MODEL,
+  audioBuffer,
+  filename = 'chunk.mp3',
+  prompt = '',
+  fetchImpl = fetch,
+}) {
+  if (!apiKey) throw new Error('TOGETHER_API_KEY no configurada');
+  const form = new FormData();
+  form.append('file', new Blob([audioBuffer], { type: 'audio/mpeg' }), filename);
+  form.append('model', model);
+  form.append('language', 'es');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  if (prompt) form.append('prompt', String(prompt).slice(0, 420));
+
+  const res = await fetchImpl(`${String(apiBase).replace(/\/$/, '')}/audio/transcriptions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'User-Agent': 'RadioHermon-SermonTranscriber/1.0',
+    },
+    body: form,
+    signal: AbortSignal.timeout(45000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Together Whisper HTTP ${res.status}: ${errText.slice(0, 180)}`);
+  }
+  const data = await res.json();
+  return cleanTranscriptChunk(data?.text || '');
+}
+
+export async function summarizeSermonWithTogether({
+  apiKey,
+  apiBase = DEFAULT_TOGETHER_BASE,
+  model = DEFAULT_SUMMARY_MODEL,
+  title = 'Sermón Pastoral',
+  preacher = DEFAULT_PREACHER,
+  fullText = '',
+  scriptures = [],
+  fetchImpl = fetch,
+}) {
+  if (!apiKey || !fullText || fullText.trim().length < 120) {
+    return { summary: '', keyPoints: [], scriptures };
+  }
+  const excerpt = fullText.length > 18000 ? `${fullText.slice(0, 14000)}\n...\n${fullText.slice(-3800)}` : fullText;
+  const system = [
+    'Eres un asistente editorial cristiano evangélico de Radio Hermón 95.3 FM (Iglesia Evangélica Hermón).',
+    'Recibirás la transcripción automática en español de un Sermón Pastoral.',
+    'Devuelve EXCLUSIVAMENTE un objeto JSON válido con las claves:',
+    '- "summary": resumen pastoral claro y fiel de 2 a 4 oraciones en español.',
+    '- "keyPoints": arreglo de 3 a 5 puntos clave concretos y edificantes (frases cortas).',
+    '- "scriptures": arreglo de citas bíblicas mencionadas (ej. ["Juan 3:16", "Salmos 23:1"]).',
+    'No inventes doctrinas ni citas que no estén presentes en el texto.',
+  ].join(' ');
+
+  const res = await fetchImpl(`${String(apiBase).replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'RadioHermon-SermonTranscriber/1.0',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.2,
+      max_tokens: 550,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: system },
+        {
+          role: 'user',
+          content: `Título: ${title}\nPredicador: ${preacher}\nCitas detectadas: ${scriptures.join(', ') || 'ninguna'}\n\nTranscripción:\n${excerpt}`,
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(35000),
+  });
+
+  if (!res.ok) return { summary: '', keyPoints: [], scriptures };
+  const payload = await res.json();
+  const content = payload?.choices?.[0]?.message?.content || '';
+  try {
+    const parsed = JSON.parse(content);
+    const mergedScriptures = Array.from(
+      new Set([
+        ...scriptures,
+        ...(Array.isArray(parsed.scriptures) ? parsed.scriptures.map((s) => String(s).trim()).filter(Boolean) : []),
+      ])
+    ).slice(0, 24);
+    return {
+      summary: typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 900) : '',
+      keyPoints: Array.isArray(parsed.keyPoints)
+        ? parsed.keyPoints.map((p) => String(p).trim()).filter(Boolean).slice(0, 6)
+        : [],
+      scriptures: mergedScriptures,
+    };
+  } catch {
+    return { summary: '', keyPoints: [], scriptures };
+  }
+}
+
+function hydrateRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    programId: row.program_id || DEFAULT_SERMON_PROGRAM_ID,
+    title: row.title || 'Sermón Pastoral',
+    preacher: row.preacher || DEFAULT_PREACHER,
+    status: row.status || 'ready',
+    autoStarted: Boolean(row.auto_started),
+    startedAt: row.started_at ? new Date(row.started_at).toISOString() : new Date().toISOString(),
+    endedAt: row.ended_at ? new Date(row.ended_at).toISOString() : null,
+    durationSec: Number(row.duration_sec || 0),
+    segments: Array.isArray(row.segments) ? row.segments : [],
+    fullText: row.full_text || '',
+    summary: row.summary || '',
+    keyPoints: Array.isArray(row.key_points) ? row.key_points : [],
+    scriptures: Array.isArray(row.scriptures) ? row.scriptures : [],
+    error: row.error_message || '',
+  };
+}
+
+export class SermonTranscriptManager {
+  constructor({
+    pool = null,
+    audioStreamUrl = '',
+    togetherApiKey = '',
+    togetherApiBase = DEFAULT_TOGETHER_BASE,
+    whisperModel = DEFAULT_WHISPER_MODEL,
+    summaryModel = DEFAULT_SUMMARY_MODEL,
+    chunkSeconds = DEFAULT_CHUNK_SECONDS,
+    autoSchedule = true,
+    scheduleDay = 0,
+    scheduleStart = '11:00',
+    scheduleDurationMin = 60,
+    onChange = null,
+    transcribeFn = transcribeChunkWithTogether,
+    summarizeFn = summarizeSermonWithTogether,
+    spawnImpl = spawn,
+  } = {}) {
+    this.pool = pool;
+    this.audioStreamUrl = audioStreamUrl;
+    this.togetherApiKey = togetherApiKey;
+    this.togetherApiBase = togetherApiBase;
+    this.whisperModel = whisperModel;
+    this.summaryModel = summaryModel;
+    this.chunkSeconds = Math.max(8, Number(chunkSeconds) || DEFAULT_CHUNK_SECONDS);
+    this.autoSchedule = Boolean(autoSchedule);
+    this.scheduleConfig = {
+      day: Number(scheduleDay),
+      startTime: String(scheduleStart || '11:00'),
+      durationMin: Number(scheduleDurationMin) || 60,
+    };
+    this.onChange = onChange;
+    this.transcribeFn = transcribeFn;
+    this.summarizeFn = summarizeFn;
+    this.spawnImpl = spawnImpl;
+
+    this.items = [];
+    this.active = null;
+    this.ffmpegProc = null;
+    this.tempDir = '';
+    this.pollTimer = null;
+    this.schedulerTimer = null;
+    this.processedFiles = new Set();
+    this.processingQueue = Promise.resolve();
+    this.manuallyStoppedDateKey = '';
+    this.citationContext = null;
+    this.citationContextAtMs = 0;
+  }
+
+  async init() {
+    if (this.pool) {
+      await this.pool.query(`CREATE TABLE IF NOT EXISTS sermon_transcripts (
+        id TEXT PRIMARY KEY,
+        program_id TEXT NOT NULL DEFAULT 'sermon-pastoral',
+        title TEXT NOT NULL,
+        preacher TEXT NOT NULL,
+        status TEXT NOT NULL,
+        auto_started BOOLEAN NOT NULL DEFAULT FALSE,
+        started_at TIMESTAMPTZ NOT NULL,
+        ended_at TIMESTAMPTZ,
+        duration_sec INT NOT NULL DEFAULT 0,
+        segments JSONB NOT NULL DEFAULT '[]'::jsonb,
+        full_text TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        key_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+        scriptures JSONB NOT NULL DEFAULT '[]'::jsonb,
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`);
+      // Any leftover 'live' rows from an abrupt restart are safely finalized as 'ready'
+      await this.pool.query(
+        `UPDATE sermon_transcripts SET status='ready', ended_at=COALESCE(ended_at, NOW()) WHERE status IN ('live', 'summarizing')`
+      );
+      const { rows } = await this.pool.query(
+        `SELECT * FROM sermon_transcripts ORDER BY started_at DESC LIMIT $1`,
+        [DEFAULT_MAX_HISTORY]
+      );
+      this.items = rows.map(hydrateRow);
+    }
+
+    if (this.autoSchedule && this.togetherApiKey && this.audioStreamUrl) {
+      this.startAutoScheduler();
+    }
+  }
+
+  startAutoScheduler() {
+    if (this.schedulerTimer) return;
+    const tick = () => {
+      this.checkScheduleTick().catch((err) => {
+        console.warn('[sermon-transcript] scheduler tick error:', err?.message || err);
+      });
+    };
+    this.schedulerTimer = setInterval(tick, 30000);
+    if (typeof this.schedulerTimer.unref === 'function') this.schedulerTimer.unref();
+    tick();
+  }
+
+  async checkScheduleTick(now = new Date()) {
+    if (!this.autoSchedule || !this.togetherApiKey || !this.audioStreamUrl) return;
+    const inWindow = isSermonScheduleWindow(now, this.scheduleConfig);
+    const { dateKey } = getCaracasParts(now);
+
+    if (inWindow && !this.active && this.manuallyStoppedDateKey !== dateKey) {
+      await this.start({ autoStarted: true, now });
+    } else if (!inWindow && this.active && this.active.autoStarted) {
+      await this.stop({ manual: false });
+    }
+  }
+
+  async persistRecord(rec) {
+    if (!this.pool) return;
+    await this.pool.query(
+      `INSERT INTO sermon_transcripts
+        (id, program_id, title, preacher, status, auto_started, started_at, ended_at, duration_sec, segments, full_text, summary, key_points, scriptures, error_message)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13::jsonb,$14::jsonb,$15)
+       ON CONFLICT (id) DO UPDATE SET
+         title=EXCLUDED.title,
+         preacher=EXCLUDED.preacher,
+         status=EXCLUDED.status,
+         ended_at=EXCLUDED.ended_at,
+         duration_sec=EXCLUDED.duration_sec,
+         segments=EXCLUDED.segments,
+         full_text=EXCLUDED.full_text,
+         summary=EXCLUDED.summary,
+         key_points=EXCLUDED.key_points,
+         scriptures=EXCLUDED.scriptures,
+         error_message=EXCLUDED.error_message`,
+      [
+        rec.id,
+        rec.programId,
+        rec.title,
+        rec.preacher,
+        rec.status,
+        rec.autoStarted,
+        rec.startedAt,
+        rec.endedAt,
+        rec.durationSec,
+        JSON.stringify(rec.segments),
+        rec.fullText,
+        rec.summary,
+        JSON.stringify(rec.keyPoints),
+        JSON.stringify(rec.scriptures),
+        rec.error || '',
+      ]
+    );
+  }
+
+  emitChange() {
+    this.onChange?.(this.getSnapshot());
+  }
+
+  getSnapshot() {
+    const readyItems = this.items.filter((item) => item.status === 'ready' && (item.fullText || item.segments.length > 0));
+    const latest = readyItems[0] || null;
+    const history = readyItems.slice(0, 12).map((item) => ({
+      id: item.id,
+      title: item.title,
+      preacher: item.preacher,
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+      durationSec: item.durationSec,
+      summary: item.summary,
+      scriptures: item.scriptures,
+      segmentCount: item.segments.length,
+    }));
+    return {
+      configured: Boolean(this.togetherApiKey),
+      autoSchedule: this.autoSchedule,
+      schedule: {
+        ...this.scheduleConfig,
+        timezone: CARACAS_TZ,
+        programId: DEFAULT_SERMON_PROGRAM_ID,
+      },
+      active: this.active ? { ...this.active } : null,
+      latest: latest ? { ...latest } : null,
+      history,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  getById(id) {
+    if (this.active && this.active.id === id) return { ...this.active };
+    const found = this.items.find((item) => item.id === id);
+    return found ? { ...found } : null;
+  }
+
+  async start({ title, preacher, autoStarted = false, now = new Date(), skipCapture = false } = {}) {
+    if (!this.togetherApiKey && !skipCapture) {
+      throw new Error('TOGETHER_API_KEY no está configurada en el servidor');
+    }
+    if (this.active) {
+      throw new Error('Ya hay una transcripción en curso');
+    }
+    const id = `sermon_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const record = {
+      id,
+      programId: DEFAULT_SERMON_PROGRAM_ID,
+      title: String(title || '').trim() || formatCaracasSermonTitle(now),
+      preacher: String(preacher || '').trim() || DEFAULT_PREACHER,
+      status: 'live',
+      autoStarted: Boolean(autoStarted),
+      startedAt: now.toISOString(),
+      endedAt: null,
+      durationSec: 0,
+      segments: [],
+      fullText: '',
+      summary: '',
+      keyPoints: [],
+      scriptures: [],
+      error: '',
+    };
+    this.active = record;
+    this.items = [record, ...this.items.filter((i) => i.id !== record.id)].slice(0, DEFAULT_MAX_HISTORY);
+    this.processedFiles.clear();
+    this.citationContext = null;
+    this.citationContextAtMs = 0;
+    await this.persistRecord(record);
+    this.emitChange();
+
+    if (!skipCapture && this.audioStreamUrl) {
+      await this.startCaptureProcess(record);
+    }
+    return { ...record };
+  }
+
+  async startCaptureProcess(record) {
+    this.tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `hermon-sermon-${record.id}-`));
+    const pattern = path.join(this.tempDir, 'chunk_%05d.mp3');
+    const args = buildSermonFfmpegArgs({
+      streamUrl: this.audioStreamUrl,
+      outputPattern: pattern,
+      chunkSeconds: this.chunkSeconds,
+    });
+    const proc = this.spawnImpl('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    this.ffmpegProc = proc;
+
+    proc.stderr?.on('data', (buf) => {
+      const msg = buf.toString('utf8').trim();
+      if (msg && /error|failed|refused|404|502|503/i.test(msg)) {
+        console.warn('[sermon-transcript ffmpeg]', msg.slice(0, 220));
+      }
+    });
+
+    proc.on('exit', () => {
+      if (this.ffmpegProc === proc) {
+        this.ffmpegProc = null;
+      }
+    });
+
+    this.pollTimer = setInterval(() => {
+      this.scanCompletedChunks(false).catch(() => {});
+    }, 2500);
+    if (typeof this.pollTimer.unref === 'function') this.pollTimer.unref();
+  }
+
+  async scanCompletedChunks(includeLast = false) {
+    if (!this.tempDir || !this.active) return;
+    let entries;
+    try {
+      entries = (await fs.readdir(this.tempDir))
+        .filter((f) => /^chunk_\d+\.mp3$/.test(f))
+        .sort();
+    } catch {
+      return;
+    }
+    if (entries.length === 0) return;
+    const readyFiles = includeLast ? entries : entries.slice(0, -1);
+    for (const file of readyFiles) {
+      if (this.processedFiles.has(file)) continue;
+      this.processedFiles.add(file);
+      const fullPath = path.join(this.tempDir, file);
+      this.processingQueue = this.processingQueue
+        .then(() => this.processChunkFile(fullPath, file))
+        .catch((err) => {
+          console.warn('[sermon-transcript] chunk error:', err?.message || err);
+        });
+    }
+    if (includeLast) {
+      await this.processingQueue;
+    }
+  }
+
+  async processChunkFile(fullPath, filename) {
+    if (!this.active) return;
+    let buf;
+    try {
+      buf = await fs.readFile(fullPath);
+      await fs.unlink(fullPath).catch(() => {});
+    } catch {
+      return;
+    }
+    // Skip tiny/empty chunks (< 6 KB is < ~1.5s of 32 kbps MP3)
+    if (!buf || buf.length < 6000) return;
+
+    const prevTail = this.active.fullText.slice(-180);
+    const prompt = [
+      `Sermón pastoral de Iglesia Evangélica Hermón, ${this.active.preacher}. Biblia Reina-Valera 1960 (ej. Juan 3:16, Salmos 23:1-4, 1 Corintios 13:4).`,
+      prevTail,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const text = await this.transcribeFn({
+      apiKey: this.togetherApiKey,
+      apiBase: this.togetherApiBase,
+      model: this.whisperModel,
+      audioBuffer: buf,
+      filename,
+      prompt,
+    });
+    if (!text) return;
+    await this.appendSegment(text);
+  }
+
+  async appendSegment(text, timestamp = new Date()) {
+    if (!this.active) return null;
+    const cleaned = cleanTranscriptChunk(text);
+    if (!cleaned) return null;
+    const startedMs = new Date(this.active.startedAt).getTime();
+    const elapsedSec = Math.max(0, Math.round((timestamp.getTime() - startedMs) / 1000));
+    // Reuse recent Bible book/chapter context across consecutive chunks (up to 5 minutes)
+    const nowMs = timestamp.getTime();
+    const usableContext =
+      this.citationContext && nowMs - this.citationContextAtMs <= 5 * 60 * 1000
+        ? this.citationContext
+        : null;
+    const { references, context: nextContext } = extractBibleCitationsDetailed(cleaned, usableContext);
+    if (nextContext) {
+      this.citationContext = nextContext;
+      this.citationContextAtMs = nowMs;
+    }
+    const seg = {
+      id: `seg_${this.active.segments.length + 1}`,
+      index: this.active.segments.length,
+      timestamp: timestamp.toISOString(),
+      elapsedSec,
+      text: cleaned,
+      references,
+    };
+    this.active.segments = [...this.active.segments, seg];
+    this.active.fullText = this.active.segments.map((s) => s.text).join('\n\n');
+    this.active.durationSec = elapsedSec;
+    if (references.length > 0) {
+      this.active.scriptures = Array.from(new Set([...this.active.scriptures, ...references])).slice(0, 24);
+    }
+    await this.persistRecord(this.active);
+    this.emitChange();
+    return seg;
+  }
+
+  async stop({ manual = true } = {}) {
+    if (!this.active) {
+      throw new Error('No hay ninguna transcripción activa');
+    }
+    const target = this.active;
+    if (manual) {
+      this.manuallyStoppedDateKey = getCaracasParts(new Date()).dateKey;
+    }
+
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+
+    if (this.ffmpegProc) {
+      const proc = this.ffmpegProc;
+      this.ffmpegProc = null;
+      await new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+          try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+          resolve();
+        }, 4000);
+        proc.once('exit', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        try { proc.kill('SIGINT'); } catch { resolve(); }
+      });
+    }
+
+    // Flush any final pending audio chunk
+    await this.scanCompletedChunks(true).catch(() => {});
+    if (this.tempDir) {
+      await fs.rm(this.tempDir, { recursive: true, force: true }).catch(() => {});
+      this.tempDir = '';
+    }
+
+    target.status = 'summarizing';
+    target.endedAt = new Date().toISOString();
+    target.durationSec = Math.max(
+      target.durationSec,
+      Math.round((new Date(target.endedAt).getTime() - new Date(target.startedAt).getTime()) / 1000)
+    );
+    await this.persistRecord(target);
+    this.emitChange();
+
+    try {
+      if (this.togetherApiKey && target.fullText.length >= 120) {
+        const aiSummary = await this.summarizeFn({
+          apiKey: this.togetherApiKey,
+          apiBase: this.togetherApiBase,
+          model: this.summaryModel,
+          title: target.title,
+          preacher: target.preacher,
+          fullText: target.fullText,
+          scriptures: target.scriptures,
+        });
+        target.summary = aiSummary.summary || target.summary;
+        target.keyPoints = aiSummary.keyPoints?.length ? aiSummary.keyPoints : target.keyPoints;
+        target.scriptures = aiSummary.scriptures?.length ? aiSummary.scriptures : target.scriptures;
+      }
+    } catch (err) {
+      console.warn('[sermon-transcript] summary skipped:', err?.message || err);
+    }
+
+    target.status = 'ready';
+    this.active = null;
+    this.items = [target, ...this.items.filter((i) => i.id !== target.id)].slice(0, DEFAULT_MAX_HISTORY);
+    await this.persistRecord(target);
+    this.emitChange();
+    return { ...target };
+  }
+
+  async updateMetadata(id, patch = {}) {
+    const target = this.active?.id === id ? this.active : this.items.find((i) => i.id === id);
+    if (!target) throw new Error('Transcripción no encontrada');
+    if (typeof patch.title === 'string' && patch.title.trim()) {
+      target.title = patch.title.trim().slice(0, 140);
+    }
+    if (typeof patch.preacher === 'string' && patch.preacher.trim()) {
+      target.preacher = patch.preacher.trim().slice(0, 100);
+    }
+    if (typeof patch.summary === 'string') {
+      target.summary = patch.summary.trim().slice(0, 1200);
+    }
+    await this.persistRecord(target);
+    this.emitChange();
+    return { ...target };
+  }
+
+  async deleteTranscript(id) {
+    if (this.active?.id === id) {
+      throw new Error('Detén la transcripción en curso antes de eliminarla');
+    }
+    const idx = this.items.findIndex((i) => i.id === id);
+    if (idx < 0) throw new Error('Transcripción no encontrada');
+    this.items.splice(idx, 1);
+    if (this.pool) {
+      await this.pool.query('DELETE FROM sermon_transcripts WHERE id = $1', [id]);
+    }
+    this.emitChange();
+    return { deleted: id };
+  }
+
+  async shutdown() {
+    if (this.schedulerTimer) {
+      clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
+    if (this.active) {
+      await this.stop({ manual: false }).catch(() => {});
+    }
+  }
+}

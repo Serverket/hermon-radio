@@ -7,6 +7,7 @@ import {
   LayersIcon,
   PauseIcon,
   PlayIcon,
+  RecordDotIcon,
   StopIcon,
   TextIcon,
   UndoIcon,
@@ -27,12 +28,24 @@ function SourceTypeIcon({ type, className = 'w-3.5 h-3.5' }) {
   return <Comp className={className} />;
 }
 
+function formatRecTimer(sec = 0) {
+  const t = Math.max(0, Number(sec || 0));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 /**
- * Real-time synchronized "Al Aire Ahora" strip & "Fuentes recientes" switcher
+ * Real-time synchronized "Al Aire Ahora" strip, live recording indicator, & "Fuentes recientes" switcher
  * shared across every signed-in admin device (PC 1, PC 2, mobile).
  */
 export default function LiveBroadcastBar({
   liveOverlay,
+  activeRecording = null,
+  recElapsedSec = 0,
+  recordingBusy = false,
   busy = false,
   isVertical = false,
   onToggleVisible,
@@ -43,6 +56,7 @@ export default function LiveBroadcastBar({
   onRemoveRecent,
   onClearRecent,
   onStopAll,
+  onStopRecording,
 }) {
   const hasContent =
     liveOverlay?.type === 'text' ? Boolean(liveOverlay?.text?.trim()) : Boolean(liveOverlay?.url?.trim());
@@ -51,7 +65,7 @@ export default function LiveBroadcastBar({
   const previousSource = liveOverlay?.previousSource || null;
   const recentSources = Array.isArray(liveOverlay?.recentSources) ? liveOverlay.recentSources : [];
 
-  if (!isLive && !hasContent && !previousSource && recentSources.length === 0) {
+  if (!isLive && !hasContent && !previousSource && recentSources.length === 0 && !activeRecording) {
     return null;
   }
 
@@ -184,11 +198,42 @@ export default function LiveBroadcastBar({
       </div>
       )}
 
+      {/* Row 1.5: Active Recording Status (unified inside live bar, only visible while recording) */}
+      {activeRecording && (
+        <div
+          className={`${
+            showStatusRow ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
+          } flex flex-wrap items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-red-600/15 text-red-600 dark:text-red-400 border border-red-500/30 flex-shrink-0">
+              <RecordDotIcon className="w-2.5 h-2.5 animate-pulse" />
+              {activeRecording.status === 'processing' ? 'Guardando…' : `REC ${formatRecTimer(recElapsedSec)}`}
+            </span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-200 flex-shrink-0">
+              {activeRecording.hasVideo ? 'Video + Audio' : 'Solo Audio'}
+            </span>
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+              {activeRecording.title}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={recordingBusy || activeRecording.status === 'processing'}
+            onClick={onStopRecording}
+            className="px-2.5 py-1 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 disabled:opacity-50 flex-shrink-0"
+          >
+            <StopIcon className="w-3 h-3" />
+            Detener grabación
+          </button>
+        </div>
+      )}
+
       {/* Row 2: Intuitive Recent Sources Switcher */}
       {recentSources.length > 0 && (
         <div
           className={`${
-            showStatusRow ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
+            showStatusRow || activeRecording ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
           } space-y-1.5`}
         >
           <div className="flex items-center justify-between gap-2">

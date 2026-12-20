@@ -32,7 +32,19 @@ const isCultoEspecial = (program) => program.name === 'Culto Especial de Fin de 
 
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-export default function ScheduleModal({ isOpen, onClose, darkMode, schedule, scheduleDocument, canEdit = false, onSaveDocument }) {
+export default function ScheduleModal({
+  isOpen,
+  onClose,
+  darkMode,
+  schedule,
+  scheduleDocument,
+  canEdit = false,
+  onSaveDocument,
+  hasSermonTranscript = false,
+  sermonTranscriptLive = false,
+  onOpenSermonTranscript,
+  initialSelectedProgramId = '',
+}) {
   const [selectedProgram, setSelectedProgram] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorDraft, setEditorDraft] = useState('');
@@ -43,14 +55,24 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule, sch
 
   useEffect(() => {
     if (isOpen) {
-      setMobileDay(moment().day());
+      if (initialSelectedProgramId) {
+        const match = schedule.find((item) => item.programId === initialSelectedProgramId);
+        if (match) {
+          setMobileDay(typeof match.day === 'number' ? match.day : moment().day());
+          setSelectedProgram(match);
+        } else {
+          setMobileDay(moment().day());
+        }
+      } else {
+        setMobileDay(moment().day());
+      }
       AOS.init({
         once: true,
         duration: 400,
         easing: 'ease-out-cubic',
       });
     }
-  }, [isOpen]);
+  }, [isOpen, initialSelectedProgramId, schedule]);
 
   useEffect(() => {
     if (scheduleDocument) setEditorDraft(JSON.stringify(scheduleDocument, null, 2));
@@ -297,7 +319,28 @@ export default function ScheduleModal({ isOpen, onClose, darkMode, schedule, sch
                   >
                     {selectedProgram.isSpecial ? 'Evento Especial' : 'Programa Regular'}
                   </span>
+                  {selectedProgram.programId === 'sermon-pastoral' && (
+                    <span className="pill-gold-soft px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5">
+                      {sermonTranscriptLive && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
+                      {sermonTranscriptLive ? 'Transcripción en vivo' : 'Con transcripción IA'}
+                    </span>
+                  )}
                 </div>
+
+                {selectedProgram.programId === 'sermon-pastoral' && hasSermonTranscript && onOpenSermonTranscript && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenSermonTranscript();
+                      }}
+                      className="btn-opal-gold px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      {sermonTranscriptLive ? 'Ver transcripción en vivo' : 'Leer último sermón'}
+                    </button>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
                   <div>

@@ -30,15 +30,22 @@ test('buildRecordingDefaults auto-detects active program in America/Caracas sche
 
 test('buildRecordingDefaults falls back cleanly outside scheduled slots and respects manual overrides', () => {
   const doc = seedProgramasDocument();
-  // Sunday 11:15 VET (15:15 UTC) => currently unscheduled
-  const sundayMorning = new Date('2026-12-20T15:15:00Z');
-  const fallback = buildRecordingDefaults(doc, sundayMorning);
+  // Sunday 10:15 VET (14:15 UTC) => unscheduled
+  const sundayBeforeSermon = new Date('2026-12-20T14:15:00Z');
+  const fallback = buildRecordingDefaults(doc, sundayBeforeSermon);
   assert.equal(fallback.programId, '');
   assert.equal(fallback.autoDetected, false);
-  assert.match(fallback.title, /^Transmisión Especial · 20 dic 2026 \(11:15\)$/);
+  assert.match(fallback.title, /^Transmisión Especial · 20 dic 2026 \(10:15\)$/);
   assert.deepEqual(fallback.tags, ['Especial']);
 
-  const custom = buildRecordingDefaults(doc, sundayMorning, {
+  // Sunday 11:15 VET (15:15 UTC) => auto-detects Sermón Pastoral
+  const sundaySermon = new Date('2026-12-20T15:15:00Z');
+  const sermonAuto = buildRecordingDefaults(doc, sundaySermon);
+  assert.equal(sermonAuto.programId, 'sermon-pastoral');
+  assert.equal(sermonAuto.conductor, 'Pastor Nelgar Rondón');
+  assert.equal(sermonAuto.autoDetected, true);
+
+  const custom = buildRecordingDefaults(doc, sundayBeforeSermon, {
     title: 'Sermón Dominical - Fe en tiempos difíciles',
     conductor: 'Pastor Principal',
     tags: 'Sermón, Domingo, sermón, Fe',

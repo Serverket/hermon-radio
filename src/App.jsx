@@ -11,10 +11,23 @@ import AnimatedBackground from './components/AnimatedBackground';
 import InstallBanner from './components/InstallBanner';
 import UpdateBanner from './components/UpdateBanner';
 import AdminBroadcastDock from './components/AdminBroadcastDock';
-import RecordingsLibraryModal from './components/RecordingsLibraryModal';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
 import ScriptureOverlayCard from './components/ScriptureOverlayCard';
+import SermonTranscriptPanel, { FullscreenTranscriptRibbon } from './components/SermonTranscriptPanel';
+import {
+  fetchSermonTranscript,
+  fetchSermonTranscriptById,
+  subscribeSermonTranscript,
+  startSermonTranscript as apiStartSermonTranscript,
+  stopSermonTranscript as apiStopSermonTranscript,
+} from './sermonTranscriptClient';
+import {
+  getDevPreviewConfig,
+  LIVE_SERMON_PREVIEW,
+  SAVED_SERMON_PREVIEW,
+  SERMON_PROGRAM_PREVIEW,
+} from './utils/sermonPreviewFixtures';
 import {
   getRecordings,
   startRecording as apiStartRecording,
@@ -47,6 +60,7 @@ import {
   FacebookIcon,
   InstagramIcon,
   CheckIcon,
+  TextIcon,
 } from './components/Icons';
 import './styles/tailwind.css';
 import Footer from './Footer';
@@ -148,6 +162,7 @@ const imageSchedule = [
 
   // Sunday
   { day: 0, time: '07:00', duration: 120, image: '/programs/regular/Micasayyo.webp', name: 'Mi Casa y Yo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
+  { day: 0, time: '11:00', duration: 60, image: '/programs/regular/SermonPastoral.webp', name: 'Sermón Pastoral', header: 'Estás en sintonía de', footer: 'Palabra y enseñanza pastoral en vivo desde Iglesia Evangélica Hermón con el Pastor Nelgar Rondón · Transcripción en vivo disponible', conductor: 'Pastor Nelgar Rondón', programId: 'sermon-pastoral' },
   { day: 0, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 0, time: '16:00', duration: 120, images: ['/programs/regular/seguidoresdecristo1.webp', '/programs/regular/seguidoresdecristo2.webp', '/programs/regular/seguidoresdecristo4.webp'], name: 'Seguidores de Cristo', header: 'Estás en sintonía de', footer: '¿Con qué limpiará el joven su camino? Con guardar tu palabra. - Salmos 119:9' },
 ];
@@ -166,19 +181,62 @@ const randomAds = [
 const OVERLAY_BASE_URL = import.meta.env.VITE_OVERLAY_BASE_URL;
 
 function App() {
+  const [devPreview] = useState(() => getDevPreviewConfig());
   const [currentImage, setCurrentImage] = useState(null);
   const [dailyVerse, setDailyVerse] = useState(() => getDailyVerse());
   const [activeSlideImage, setActiveSlideImage] = useState(null);
-  const [darkToggle, setDarkToggle] = useState(localStorage.getItem('darkMode') === 'true');
+  const [darkToggle, setDarkToggle] = useState(() => {
+    if (devPreview?.theme === 'dark') return true;
+    if (devPreview?.theme === 'light') return false;
+    return localStorage.getItem('darkMode') === 'true';
+  });
   const [showDonationInfo, setShowDonationInfo] = useState(false);
   const [showBibleCard, setShowBibleCard] = useState(false);
   const [bibleInitialSelection, setBibleInitialSelection] = useState(null);
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [inspectedAd, setInspectedAd] = useState(null);
-  const [showScheduleModal, setShowScheduleModal] = useState(false);
-  const [showRecordingsModal, setShowRecordingsModal] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(
+    () => devPreview?.mode === 'sermon_schedule'
+  );
   const [recordingSnapshot, setRecordingSnapshot] = useState(null);
   const [recordingBusy, setRecordingBusy] = useState(false);
+  const [sermonTranscript, setSermonTranscript] = useState(() => {
+    if (!devPreview) return null;
+    if (
+      devPreview.mode === 'sermon_live' ||
+      devPreview.mode === 'sermon_video' ||
+      devPreview.mode === 'sermon_fullscreen'
+    ) {
+      return {
+        configured: true,
+        autoSchedule: true,
+        active: LIVE_SERMON_PREVIEW,
+        latest: SAVED_SERMON_PREVIEW,
+        history: [SAVED_SERMON_PREVIEW],
+      };
+    }
+    return {
+      configured: true,
+      autoSchedule: true,
+      active: null,
+      latest: SAVED_SERMON_PREVIEW,
+      history: [
+        SAVED_SERMON_PREVIEW,
+        {
+          ...SAVED_SERMON_PREVIEW,
+          id: 'sermon_preview_prev',
+          title: 'Sermón Pastoral · 13 dic 2026',
+          startedAt: '2026-12-13T15:00:00.000Z',
+        },
+      ],
+    };
+  });
+  const [sermonTranscriptBusy, setSermonTranscriptBusy] = useState(false);
+  const [selectedPastSermon, setSelectedPastSermon] = useState(null);
+  const [sermonModalOpen, setSermonModalOpen] = useState(
+    () => devPreview?.mode === 'sermon_summary'
+  );
+  const [sermonPanelOpen, setSermonPanelOpen] = useState(false);
 
   const loadDraftFromStorage = () => {
     try {
@@ -221,7 +279,33 @@ function App() {
   };
 
   // Live broadcast state (server truth, always synced via SSE/polling even when signed in as admin)
-  const [liveOverlay, setLiveOverlay] = useState(() => normalizeOverlayState(DEFAULT_OVERLAY));
+  const [liveOverlay, setLiveOverlay] = useState(() => {
+    if (devPreview?.mode === 'sermon_video') {
+      return normalizeOverlayState({
+        ...DEFAULT_OVERLAY,
+        visible: true,
+        type: 'image',
+        url: '/programs/regular/SermonPastoral.webp',
+        position: 'inline',
+        fit: 'cover',
+        title: 'Transmisión en vivo · Iglesia Hermón',
+        text: '',
+      });
+    }
+    if (devPreview?.mode === 'sermon_fullscreen') {
+      return normalizeOverlayState({
+        ...DEFAULT_OVERLAY,
+        visible: true,
+        type: 'image',
+        url: '/programs/regular/SermonPastoral.webp',
+        position: 'fullscreen',
+        fit: 'contain',
+        title: 'Sermón Pastoral en vivo',
+        text: '',
+      });
+    }
+    return normalizeOverlayState(DEFAULT_OVERLAY);
+  });
   // Local admin editor draft (never overwritten by SSE updates from other devices)
   const [draftOverlay, setDraftOverlay] = useState(loadDraftFromStorage);
   const [overlayBusy, setOverlayBusy] = useState(false);
@@ -249,7 +333,7 @@ function App() {
     schedule: programSchedule,
     document: programasDocument,
     applyDocument: applyProgramasDocument,
-  } = useProgramSchedule(OVERLAY_BASE_URL, imageSchedule);
+  } = useProgramSchedule(devPreview ? '' : OVERLAY_BASE_URL, imageSchedule);
 
   const showToast = (message, type = 'success') => {
     const next = { message, type };
@@ -269,6 +353,15 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (devPreview) {
+      if (devPreview.mode === 'sermon_live') {
+        setCurrentImage(SERMON_PROGRAM_PREVIEW);
+      } else if (devPreview.mode === 'sermon_saved') {
+        setCurrentImage(null);
+      }
+      return undefined;
+    }
+
     const getCurrentImage = () => {
       const now = moment();
       const currentDay = now.day();
@@ -312,7 +405,7 @@ function App() {
     updateImage();
     const interval = setInterval(updateImage, 60000);
     return () => clearInterval(interval);
-  }, [programSchedule]);
+  }, [programSchedule, devPreview]);
 
   useEffect(() => {
     AOS.init({
@@ -345,12 +438,12 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!OVERLAY_BASE_URL) return undefined;
+    if (!OVERLAY_BASE_URL || devPreview) return undefined;
     const stop = subscribeOverlay(OVERLAY_BASE_URL, (data) => {
       applyIncomingLiveOverlay(data);
     });
     return stop;
-  }, [applyIncomingLiveOverlay]);
+  }, [applyIncomingLiveOverlay, devPreview]);
 
   useEffect(() => {
     if (adminOpen) {
@@ -445,7 +538,6 @@ function App() {
   const clearAdminSession = () => {
     setAdminCreds({ user: '', pass: '' });
     setAdminPassInput('');
-    setShowRecordingsModal(false);
     setRecordingSnapshot(null);
   };
 
@@ -682,6 +774,76 @@ function App() {
     setBibleInitialSelection(null);
     setShowBibleCard(true);
   };
+  // Public real-time subscription to Live Sermon Pastoral Transcription (visible to all listeners)
+  useEffect(() => {
+    if (!OVERLAY_BASE_URL || devPreview) return undefined;
+    let cancelled = false;
+    fetchSermonTranscript(OVERLAY_BASE_URL)
+      .then((snap) => {
+        if (!cancelled) setSermonTranscript(snap);
+      })
+      .catch(() => {});
+
+    const unsub = subscribeSermonTranscript(OVERLAY_BASE_URL, (snap) => {
+      if (!cancelled) setSermonTranscript(snap);
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [devPreview]);
+
+  const handleStartSermonTranscript = async () => {
+    if (!OVERLAY_BASE_URL || !adminAuthed) return;
+    setSermonTranscriptBusy(true);
+    try {
+      const res = await apiStartSermonTranscript(OVERLAY_BASE_URL, adminCreds, {});
+      if (res?.snapshot) setSermonTranscript(res.snapshot);
+      showToast('Transcripción en vivo iniciada para los oyentes');
+    } catch (err) {
+      if (err.message === 'unauthorized') setAdminAuthed(false);
+      showToast(err.message || 'No se pudo iniciar la transcripción', 'error');
+    } finally {
+      setSermonTranscriptBusy(false);
+    }
+  };
+
+  const handleStopSermonTranscript = async () => {
+    if (!OVERLAY_BASE_URL || !adminAuthed) return;
+    setSermonTranscriptBusy(true);
+    try {
+      const res = await apiStopSermonTranscript(OVERLAY_BASE_URL, adminCreds);
+      if (res?.snapshot) setSermonTranscript(res.snapshot);
+      showToast('Transcripción finalizada y resumen guardado');
+    } catch (err) {
+      if (err.message === 'unauthorized') setAdminAuthed(false);
+      showToast(err.message || 'No se pudo detener la transcripción', 'error');
+    } finally {
+      setSermonTranscriptBusy(false);
+    }
+  };
+
+  const handleSelectPastSermon = async (id) => {
+    if (!id) return;
+    if (devPreview) return;
+    if (sermonTranscript?.latest?.id === id) {
+      setSelectedPastSermon(null);
+      return;
+    }
+    if (!OVERLAY_BASE_URL) return;
+    try {
+      const data = await fetchSermonTranscriptById(OVERLAY_BASE_URL, id);
+      setSelectedPastSermon(data);
+    } catch {
+      showToast('No se pudo cargar ese sermón', 'error');
+    }
+  };
+
+  const openBibleAtSelection = (selection) => {
+    setBibleInitialSelection(selection || null);
+    setShowBibleCard(true);
+  };
+
   const openDailyVerseInBible = () => {
     setBibleInitialSelection(
       dailyVerse?.book
@@ -754,7 +916,16 @@ function App() {
   const isFullscreenOverlay = overlayVisibleNow && liveOverlay?.position === 'fullscreen';
   const activeProgramAds = isFullscreenOverlay ? [] : normalizeProgramAds(currentImage);
   const hasSideAds = activeProgramAds.length > 0;
-  const programCoverHeightClass = hasSideAds ? 'h-56 sm:h-64' : 'h-44 sm:h-48';
+  const isSermonSlotNow = currentImage?.programId === 'sermon-pastoral' || currentImage?.name === 'Sermón Pastoral';
+  const liveSermon = sermonTranscript?.active || null;
+  const latestSermon = sermonTranscript?.latest || null;
+  const displayedSermon = liveSermon || selectedPastSermon || latestSermon || null;
+  const showSideTranscript = Boolean(
+    !isFullscreenOverlay &&
+      (liveSermon || (isSermonSlotNow && displayedSermon) || (sermonPanelOpen && displayedSermon))
+  );
+  const hasSideColumn = hasSideAds || showSideTranscript;
+  const programCoverHeightClass = hasSideColumn ? 'h-56 sm:h-64' : 'h-44 sm:h-48';
 
   useEffect(() => {
     setInspectedAd(null);
@@ -790,11 +961,11 @@ function App() {
           </div>
         )}
 
-        {/* Main Stack Container (expands cleanly on desktop when program ads are active) */}
+        {/* Main Stack Container (expands cleanly on desktop when program ads or live sermon transcript are active) */}
         <main
           className={`relative z-10 w-full mx-auto transition-all duration-300 ${
-            hasSideAds
-              ? 'max-w-[440px] lg:max-w-[830px] flex flex-col lg:flex-row lg:items-start lg:justify-center gap-4 lg:gap-5'
+            hasSideColumn
+              ? 'max-w-[440px] lg:max-w-[850px] flex flex-col lg:flex-row lg:items-start lg:justify-center gap-4 lg:gap-5'
               : 'max-w-[440px]'
           }`}
         >
@@ -1119,19 +1290,33 @@ function App() {
             {/* Audio Player with Live Spectrogram & Audio-Reactive Background Sync */}
             <CustomPlayer darkMode={darkToggle} src="https://app0102.sonicpanelradio.com/8840/stream" />
 
-            {/* Bottom Action Row: Schedule Button + Social Icons */}
-            <div className="flex items-center justify-between pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowScheduleModal(true)}
-                title="Ver Programas"
-                className="glass-pill px-4 py-2.5 rounded-2xl text-sm font-bold text-slate-700 dark:text-slate-100 flex items-center gap-2 hover:scale-[1.03] transition-transform focus:outline-none focus:ring-2 focus:ring-amber-400"
-              >
-                <span className="accent-icon">
-                  <CalendarIcon />
-                </span>
-                <span>Ver Programas</span>
-              </button>
+            {/* Bottom Action Row: Schedule Button (+ discreet Sermon Reader Pill when available) + Social Icons */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowScheduleModal(true)}
+                  title="Ver Programas"
+                  className="glass-pill px-3.5 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-100 flex items-center gap-1.5 sm:gap-2 hover:scale-[1.03] transition-transform focus:outline-none focus:ring-2 focus:ring-amber-400"
+                >
+                  <span className="accent-icon">
+                    <CalendarIcon />
+                  </span>
+                  <span>Ver Programas</span>
+                </button>
+
+                {!showSideTranscript && displayedSermon && (
+                  <button
+                    type="button"
+                    onClick={() => setSermonModalOpen(true)}
+                    title="Leer transcripción y resumen del último Sermón Pastoral"
+                    className="pill-gold-soft px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center gap-1.5 hover:scale-[1.03] transition-transform focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <TextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" />
+                    <span>Sermón</span>
+                  </button>
+                )}
+              </div>
 
               <div className="flex items-center gap-2">
                 <a
@@ -1159,18 +1344,34 @@ function App() {
           </div>
           </div>
 
-          {hasSideAds && (
+          {hasSideColumn && (
             <aside
-              aria-label="Publicidad del programa"
+              aria-label={showSideTranscript ? 'Transcripción del Sermón Pastoral' : 'Publicidad del programa'}
               data-aos="fade-up"
               data-aos-duration="350"
-              className="w-full max-w-[440px] lg:w-[350px] xl:w-[370px] mx-auto lg:mx-0 lg:mt-[50px] flex-shrink-0"
+              className="w-full max-w-[440px] lg:w-[370px] xl:w-[390px] mx-auto lg:mx-0 lg:mt-[50px] flex-shrink-0 space-y-4"
             >
-              <ProgramAdsPanel
-                ads={activeProgramAds}
-                programName={currentImage?.name || ''}
-                onInspectAd={setInspectedAd}
-              />
+              {showSideTranscript && displayedSermon && (
+                <SermonTranscriptPanel
+                  sermon={displayedSermon}
+                  history={sermonTranscript?.history || []}
+                  variant="panel"
+                  darkMode={darkToggle}
+                  canClose={!liveSermon && !isSermonSlotNow}
+                  onClose={() => setSermonPanelOpen(false)}
+                  onExpand={() => setSermonModalOpen(true)}
+                  onOpenBibleSelection={openBibleAtSelection}
+                  onCopyText={copyToClipboard}
+                  onSelectHistoryId={handleSelectPastSermon}
+                />
+              )}
+              {hasSideAds && (
+                <ProgramAdsPanel
+                  ads={activeProgramAds}
+                  programName={currentImage?.name || ''}
+                  onInspectAd={setInspectedAd}
+                />
+              )}
             </aside>
           )}
         </main>
@@ -1255,9 +1456,18 @@ function App() {
           onOpenBible={openBible}
           recordingSnapshot={recordingSnapshot}
           recordingBusy={recordingBusy}
+          sermonTranscript={sermonTranscript}
+          sermonTranscriptBusy={sermonTranscriptBusy}
+          programs={programasDocument?.programs || []}
+          currentProgramName={currentImage?.name || ''}
           onStartRecording={handleStartRecording}
           onStopRecording={handleStopRecording}
-          onOpenRecordings={() => setShowRecordingsModal(true)}
+          onStartSermonTranscript={handleStartSermonTranscript}
+          onStopSermonTranscript={handleStopSermonTranscript}
+          onUpdateRecording={handleUpdateRecording}
+          onDeleteRecording={handleDeleteRecording}
+          onDownloadRecording={handleDownloadRecording}
+          onRefreshRecordings={refreshRecordings}
         />
 
         {/* Discreet Floating Admin Lock Trigger (top-right, completely hidden until hover) */}
@@ -1406,6 +1616,17 @@ function App() {
                     </div>
                   </div>
                 )}
+
+                {liveSermon && liveSermon.status === 'live' && liveOverlay.type !== 'text' && !activeVideoCaption && (
+                  <div className="absolute inset-x-3 sm:inset-x-8 bottom-4 sm:bottom-6 z-[156] flex justify-center pointer-events-none">
+                    <div className="pointer-events-auto w-full flex justify-center">
+                      <FullscreenTranscriptRibbon
+                        sermon={liveSermon}
+                        onExpand={() => setSermonModalOpen(true)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1463,23 +1684,26 @@ function App() {
           scheduleDocument={programasDocument}
           canEdit={adminAuthed}
           onSaveDocument={saveProgramSchedule}
+          hasSermonTranscript={Boolean(displayedSermon)}
+          sermonTranscriptLive={Boolean(liveSermon)}
+          onOpenSermonTranscript={() => setSermonModalOpen(true)}
+          initialSelectedProgramId={devPreview?.mode === 'sermon_schedule' ? 'sermon-pastoral' : ''}
         />
 
-        {/* Internal Admin-Only Recordings Library (no public catalog or standalone player) */}
-        {adminAuthed && (
-          <RecordingsLibraryModal
-            isOpen={showRecordingsModal}
-            onClose={() => setShowRecordingsModal(false)}
-            snapshot={recordingSnapshot}
-            busy={recordingBusy}
-            programs={programasDocument?.programs || []}
-            currentProgramName={currentImage?.name || ''}
-            onStartRecording={handleStartRecording}
-            onStopRecording={handleStopRecording}
-            onUpdateRecording={handleUpdateRecording}
-            onDeleteRecording={handleDeleteRecording}
-            onDownloadRecording={handleDownloadRecording}
-            onRefresh={refreshRecordings}
+        {/* Expanded Sermon Transcript & Summary Reader Modal */}
+        {sermonModalOpen && displayedSermon && (
+          <SermonTranscriptPanel
+            sermon={displayedSermon}
+            history={sermonTranscript?.history || []}
+            variant="modal"
+            darkMode={darkToggle}
+            onClose={() => setSermonModalOpen(false)}
+            onOpenBibleSelection={(sel) => {
+              setSermonModalOpen(false);
+              openBibleAtSelection(sel);
+            }}
+            onCopyText={copyToClipboard}
+            onSelectHistoryId={handleSelectPastSermon}
           />
         )}
       </div>

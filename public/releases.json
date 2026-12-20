@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.4.0",
-    "note": "Compressed program recording (MediaMTX WHIP + Icecast) and internal admin recordings library"
+    "version": "3.5.0",
+    "note": "Unified recordings dock, Sermón Pastoral cover, and live Together AI transcription with Spanish Bible citations"
   },
   "history": [
+    {
+      "version": "3.4.0",
+      "note": "Compressed program recording (MediaMTX WHIP + Icecast) and internal admin recordings library"
+    },
     {
       "version": "3.3.2",
       "note": "Open Graph meta tags for rich link previews — cover, title and description for Telegram/social crawlers"

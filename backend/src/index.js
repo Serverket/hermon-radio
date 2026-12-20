@@ -20,6 +20,13 @@ import {
   verifySignedToken,
   sanitizeDownloadFilename,
 } from './recordings.js';
+import {
+  SermonTranscriptManager,
+  DEFAULT_WHISPER_MODEL,
+  DEFAULT_SUMMARY_MODEL,
+  DEFAULT_TOGETHER_BASE,
+  DEFAULT_CHUNK_SECONDS,
+} from './sermonTranscript.js';
 
 const { Pool } = pkg;
 
@@ -36,6 +43,12 @@ const MEDIAMTX_API_BASE = process.env.MEDIAMTX_API_BASE || 'http://127.0.0.1:999
 const WHIP_PUBLIC_BASE = process.env.WHIP_PUBLIC_BASE || '';
 const WHIP_INGEST_KEY = process.env.WHIP_INGEST_KEY || '';
 const RECORDINGS_QUOTA_GB = Number(process.env.RECORDINGS_QUOTA_GB) || DEFAULT_RECORDINGS_QUOTA_GB;
+const TOGETHER_API_KEY = process.env.TOGETHER_API_KEY || '';
+const TOGETHER_API_BASE = process.env.TOGETHER_API_BASE || DEFAULT_TOGETHER_BASE;
+const SERMON_WHISPER_MODEL = process.env.SERMON_WHISPER_MODEL || DEFAULT_WHISPER_MODEL;
+const SERMON_SUMMARY_MODEL = process.env.SERMON_SUMMARY_MODEL || DEFAULT_SUMMARY_MODEL;
+const SERMON_CHUNK_SECONDS = Number(process.env.SERMON_CHUNK_SECONDS) || DEFAULT_CHUNK_SECONDS;
+const SERMON_TRANSCRIPT_AUTO = process.env.SERMON_TRANSCRIPT_AUTO !== 'false';
 const TOKEN_SECRET = crypto
   .createHash('sha256')
   .update(`${ADMIN_USER}:${ADMIN_PASS}:${WHIP_INGEST_KEY || 'hermon-rec-token'}`)
@@ -118,6 +131,7 @@ async function initDb() {
   }
   await initProgramasDb();
   await recordingManager.init();
+  await sermonTranscriptManager.init();
 }
 
 async function saveOverlay(nextState) {
@@ -182,6 +196,7 @@ async function saveProgramas(input) {
 // SSE clients
 const clients = new Set();
 const recordingClients = new Set();
+const sermonTranscriptClients = new Set();
 
 function broadcastRecordings(snapshot) {
   const payload = `data: ${JSON.stringify(snapshot)}\n\n`;
@@ -189,6 +204,26 @@ function broadcastRecordings(snapshot) {
     try { res.write(payload); } catch { /* drop on error */ }
   }
 }
+
+function broadcastSermonTranscript(snapshot) {
+  const payload = `data: ${JSON.stringify(snapshot)}\n\n`;
+  for (const res of sermonTranscriptClients) {
+    try { res.write(payload); } catch { /* drop on error */ }
+  }
+}
+
+// Public listener-visible Live Sermon Pastoral Transcription (Together AI Whisper + LLM Summary)
+const sermonTranscriptManager = new SermonTranscriptManager({
+  pool,
+  audioStreamUrl: AUDIO_STREAM_URL,
+  togetherApiKey: TOGETHER_API_KEY,
+  togetherApiBase: TOGETHER_API_BASE,
+  whisperModel: SERMON_WHISPER_MODEL,
+  summaryModel: SERMON_SUMMARY_MODEL,
+  chunkSeconds: SERMON_CHUNK_SECONDS,
+  autoSchedule: SERMON_TRANSCRIPT_AUTO,
+  onChange: broadcastSermonTranscript,
+});
 
 // Internal admin-only compressed program recording manager (MediaMTX WHIP + FFmpeg Icecast)
 // NOTE: Public catalog & standalone player are intentionally omitted for now; all endpoints require Admin auth.
@@ -462,10 +497,99 @@ app.delete('/recordings/:id', requireAdmin, async (req, res) => {
   }
 });
 
-initDb().then(() => {
-  app.listen(PORT, () => {
+// =========================================================================
+// Public Listener-Visible Live Sermon Pastoral Transcription API (Together AI)
+// Read & SSE are public for all listeners; start/stop/edit/delete require Admin
+// =========================================================================
+
+app.get('/sermon-transcript', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(sermonTranscriptManager.getSnapshot());
+});
+
+app.get('/sermon-transcript/stream', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'Access-Control-Allow-Origin': req.headers.origin || '*',
+  });
+  res.write(`data: ${JSON.stringify(sermonTranscriptManager.getSnapshot())}\n\n`);
+  sermonTranscriptClients.add(res);
+  const keepalive = setInterval(() => {
+    try { res.write(': keepalive\n\n'); } catch { /* ignore */ }
+  }, 25000);
+  req.on('close', () => {
+    clearInterval(keepalive);
+    sermonTranscriptClients.delete(res);
+  });
+});
+
+app.get('/sermon-transcript/:id', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const item = sermonTranscriptManager.getById(req.params.id);
+  if (!item) return res.status(404).json({ error: 'Transcripción no encontrada' });
+  return res.json(item);
+});
+
+app.post('/sermon-transcript/start', requireAdmin, async (req, res) => {
+  const body = req.body || {};
+  try {
+    const active = await sermonTranscriptManager.start({
+      title: body.title,
+      preacher: body.preacher,
+      autoStarted: false,
+    });
+    res.json({ active, snapshot: sermonTranscriptManager.getSnapshot() });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/sermon-transcript/stop', requireAdmin, async (req, res) => {
+  try {
+    const sermon = await sermonTranscriptManager.stop({ manual: true });
+    res.json({ sermon, snapshot: sermonTranscriptManager.getSnapshot() });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.patch('/sermon-transcript/:id', requireAdmin, async (req, res) => {
+  try {
+    const sermon = await sermonTranscriptManager.updateMetadata(req.params.id, req.body || {});
+    res.json({ sermon, snapshot: sermonTranscriptManager.getSnapshot() });
+  } catch (error) {
+    const status = /no encontrada/i.test(error.message) ? 404 : 400;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+app.delete('/sermon-transcript/:id', requireAdmin, async (req, res) => {
+  try {
+    const result = await sermonTranscriptManager.deleteTranscript(req.params.id);
+    res.json({ ...result, snapshot: sermonTranscriptManager.getSnapshot() });
+  } catch (error) {
+    const status = /no encontrada/i.test(error.message) ? 404 : 400;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+initDb().then(async () => {
+  if (!pool) {
+    await sermonTranscriptManager.init();
+  }
+  const server = app.listen(PORT, () => {
     console.log(`Backend listening on :${PORT}`);
   });
+  const gracefulShutdown = async (signal) => {
+    console.log(`[shutdown] received ${signal}, closing services cleanly...`);
+    await sermonTranscriptManager.shutdown().catch(() => {});
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }).catch((e) => {
   console.error('Failed to init DB', e);
   process.exit(1);
