@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon, VolumeIcon, VolumeMuteIcon, ZoomIcon } from './Icons';
+import LinkedProgramText from './LinkedProgramText';
 import { getInitialRotatingAdIndex } from '../utils/programAds';
 
 function SilentAdVideo({ ad, onInspectAd, shouldLoop, onEnded, onProgress }) {
@@ -338,12 +339,12 @@ export default function ProgramAdsPanel({ ads = [], programName = '', onInspectA
                       <div className="min-w-0 flex-1">
                         {ad.title && (
                           <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white leading-snug">
-                            {ad.title}
+                            <LinkedProgramText text={ad.title} />
                           </div>
                         )}
                         {ad.subtitle && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {ad.subtitle}
+                            <LinkedProgramText text={ad.subtitle} />
                           </div>
                         )}
                       </div>
@@ -368,7 +369,7 @@ export default function ProgramAdsPanel({ ads = [], programName = '', onInspectA
                 key={note.id}
                 className="text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300 text-center pt-1"
               >
-                {note.title}
+                <LinkedProgramText text={note.title} />
               </p>
             ))}
           </div>

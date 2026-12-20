@@ -13,6 +13,7 @@ import UpdateBanner from './components/UpdateBanner';
 import AdminBroadcastDock from './components/AdminBroadcastDock';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
+import LinkedProgramText from './components/LinkedProgramText';
 import ScriptureOverlayCard from './components/ScriptureOverlayCard';
 import SermonTranscriptPanel, { FullscreenTranscriptRibbon } from './components/SermonTranscriptPanel';
 import {
@@ -126,7 +127,7 @@ const imageSchedule = [
     image: '/programs/regular/AlfayOmega.webp',
     name: 'Alfa y Omega',
     header: 'Estás en sintonía de',
-    footer: 'Patrocinadores: Panadería La Nonna | Academia Twin Tonges | @longyu.shop',
+    footer: 'Patrocinadores: Panadería La Nonna | Academia Twin Tongues | @longyu.shop',
     ads: [
       {
         id: 'ace-cambio',
@@ -1251,7 +1252,7 @@ function App() {
                   </h2>
                   {!hasSideAds && currentImage.footer && !currentContactConfig?.hideRedundantFooter && (
                     <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed px-1">
-                      {currentImage.footer}
+                      <LinkedProgramText text={currentImage.footer} />
                     </p>
                   )}
                   <ProgramContactActions program={currentImage} />

@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.0",
-    "note": "Unified recordings dock, Sermón Pastoral cover, and live Together AI transcription with Spanish Bible citations"
+    "version": "3.5.1",
+    "note": "Fix Academia Twin Tongues typo and auto-link Instagram handles across programs and sponsors"
   },
   "history": [
+    {
+      "version": "3.5.0",
+      "note": "Unified recordings dock, Sermón Pastoral cover, and live Together AI transcription with Spanish Bible citations"
+    },
     {
       "version": "3.4.0",
       "note": "Compressed program recording (MediaMTX WHIP + Icecast) and internal admin recordings library"

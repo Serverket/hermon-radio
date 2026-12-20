@@ -1,3 +1,5 @@
+import { extractInstagramLinks } from './programContact.js';
+
 const VIDEO_EXTENSION_RE = /\.(mp4|webm|ogg|m4v|mov)(\?.*)?$/i;
 const SAFE_EXTERNAL_URL_RE = /^(https?:\/\/|mailto:|tel:)/i;
 const SPONSOR_FOOTER_PREFIX_RE = /^Patrocinadores:\s*(.+)$/i;
@@ -20,9 +22,16 @@ export function sanitizeAdUrl(url) {
 function normalizeAdEntry(item, idx, prefix = 'ad') {
   const src = typeof item.src === 'string' ? item.src.trim() : '';
   const title = typeof item.title === 'string' ? item.title.trim() : '';
+  const subtitle = typeof item.subtitle === 'string' ? item.subtitle.trim() : '';
   const mediaType = resolveAdMediaType({ ...item, src });
   const rawDuration = Number(item.durationMs);
   const defaultDurationMs = mediaType === 'video' ? 30000 : 15000;
+  const explicitUrl = sanitizeAdUrl(item.url);
+  const autoInstagram = !explicitUrl
+    ? extractInstagramLinks(`${title} ${subtitle}`)[0] || null
+    : null;
+  const resolvedUrl = explicitUrl || autoInstagram?.url || '';
+  const explicitLabel = typeof item.linkLabel === 'string' && item.linkLabel.trim() ? item.linkLabel.trim() : '';
   return {
     id: item.id || `${prefix}-${src || title}-${idx}`,
     mediaType,
@@ -30,10 +39,11 @@ function normalizeAdEntry(item, idx, prefix = 'ad') {
     poster: typeof item.poster === 'string' ? item.poster.trim() : '',
     alt: typeof item.alt === 'string' ? item.alt.trim() : '',
     title,
-    subtitle: typeof item.subtitle === 'string' ? item.subtitle.trim() : '',
+    subtitle,
     badge: typeof item.badge === 'string' ? item.badge.trim() : '',
-    url: sanitizeAdUrl(item.url),
-    linkLabel: typeof item.linkLabel === 'string' && item.linkLabel.trim() ? item.linkLabel.trim() : 'Visitar ↗',
+    url: resolvedUrl,
+    isInstagram: Boolean(autoInstagram) || /^https?:\/\/(?:www\.)?instagram\.com\//i.test(resolvedUrl),
+    linkLabel: explicitLabel || (autoInstagram ? 'Instagram ↗' : 'Visitar ↗'),
     hasAudio: item.hasAudio !== false,
     durationMs: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : defaultDurationMs,
     isContactNote: Boolean(item.isContactNote) || (!src && SPONSOR_CONTACT_RE.test(title)),
@@ -95,7 +105,7 @@ export function normalizeProgramAds(program) {
     .filter((item) => item && (item.src || item.title))
     .map((item, idx) => normalizeAdEntry(item, idx));
 
-  const footerSponsors = extractFooterSponsorAds(program.footer);
+  const footerSponsors = extractFooterSponsorAds(program.footer || program.description || '');
   if (!footerSponsors.length) return explicitAds;
 
   const seenTitles = new Set(

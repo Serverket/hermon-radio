@@ -27,3 +27,17 @@ test('current program uses the America/Caracas schedule', () => {
   const sundayElevenAmCaracas = new Date('2026-12-20T15:15:00.000Z');
   assert.equal(currentProgram(doc, sundayElevenAmCaracas)?.programId, 'sermon-pastoral');
 });
+
+test('validator and flattener preserve optional instagram field and seed has Twin Tongues spelled cleanly', () => {
+  const doc = seedProgramasDocument();
+  const alfa = doc.programs.find((p) => p.id === 'alfa-y-omega');
+  assert.ok(alfa);
+  assert.match(alfa.description, /Academia Twin Tongues/);
+  assert.doesNotMatch(JSON.stringify(doc), /Twin Tonges/);
+  assert.match(alfa.description, /@longyu\.shop/);
+
+  alfa.instagram = '@alfayomega.fm';
+  const validated = validateProgramasDocument(doc);
+  const flatAlfa = flattenProgramas(validated).find((slot) => slot.programId === 'alfa-y-omega');
+  assert.equal(flatAlfa?.instagram, '@alfayomega.fm');
+});

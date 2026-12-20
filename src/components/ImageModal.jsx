@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Slideshow from './Slideshow';
 import { CloseIcon } from './Icons';
+import LinkedProgramText from './LinkedProgramText';
 import { sanitizeAdUrl } from '../utils/programAds';
 
 /**
@@ -132,7 +133,7 @@ const ImageModal = ({
           >
             {footer && (
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 flex-1 min-w-[180px]">
-                {footer}
+                <LinkedProgramText text={footer} />
               </p>
             )}
             {safeUrl && (

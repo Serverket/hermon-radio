@@ -6,6 +6,7 @@ import AOS from 'aos';
 import 'aos/dist/aos.css';
 import { CalendarIcon, CloseIcon, ImageIcon } from './Icons';
 import ProgramContactActions from './ProgramContactActions';
+import LinkedProgramText from './LinkedProgramText';
 import { getProgramContactConfig } from '../utils/programContact';
 
 const formatDuration = (minutes) => {
@@ -368,15 +369,16 @@ export default function ScheduleModal({
                       const contactConfig = getProgramContactConfig(selectedProgram);
                       const showFooterText = Boolean(selectedProgram.footer && !contactConfig?.hideRedundantFooter);
                       const showSponsorAction = Boolean(contactConfig?.showSponsorCta);
-                      if (!showFooterText && !showSponsorAction) return null;
+                      const showInstagramAction = Boolean(contactConfig?.instagrams?.length);
+                      if (!showFooterText && !showSponsorAction && !showInstagramAction) return null;
                       return (
                         <>
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                            {showFooterText ? 'Descripción' : 'Patrocinio'}
+                            {showFooterText ? 'Descripción' : showSponsorAction ? 'Patrocinio' : 'Instagram'}
                           </span>
                           {showFooterText && (
                             <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              {selectedProgram.footer}
+                              <LinkedProgramText text={selectedProgram.footer} />
                             </span>
                           )}
                           <ProgramContactActions

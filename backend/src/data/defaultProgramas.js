@@ -333,7 +333,7 @@ export const defaultProgramas = {
       "id": "alfa-y-omega",
       "name": "Alfa y Omega",
       "header": "Estás en sintonía de",
-      "description": "Patrocinadores: Panadería La Nonna | Academia Twin Tonges | @longyu.shop",
+      "description": "Patrocinadores: Panadería La Nonna | Academia Twin Tongues | @longyu.shop",
       "whatsapp": "",
       "image": "/programs/regular/AlfayOmega.webp",
       "images": [],

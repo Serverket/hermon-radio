@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { useState, useEffect, useRef } from 'react';
-import { WhatsAppIcon, SendIcon, CloseIcon } from './Icons';
+import { WhatsAppIcon, InstagramIcon, SendIcon, CloseIcon } from './Icons';
 import {
   MAX_COMMENT_LENGTH,
   sanitizeCommentInput,
@@ -72,14 +72,15 @@ export default function ProgramContactActions({
 
   if (!config) return null;
 
-  const { phone } = config;
-  const showCommentCta = enableComment && config.showCommentCta;
-  const showSponsorCta = enableSponsor && config.showSponsorCta;
+  const { phone, instagrams = [] } = config;
+  const showCommentCta = Boolean(phone) && enableComment && config.showCommentCta;
+  const showSponsorCta = Boolean(phone) && enableSponsor && config.showSponsorCta;
+  const showInstagramCta = instagrams.length > 0;
 
-  if (!showCommentCta && !showSponsorCta) return null;
+  if (!showCommentCta && !showSponsorCta && !showInstagramCta) return null;
 
-  const commentUrl = buildCommentWhatsAppUrl(phone.e164, program?.name, commentText);
-  const sponsorUrl = buildSponsorWhatsAppUrl(phone.e164, program?.name);
+  const commentUrl = phone ? buildCommentWhatsAppUrl(phone.e164, program?.name, commentText) : '#';
+  const sponsorUrl = phone ? buildSponsorWhatsAppUrl(phone.e164, program?.name) : '#';
 
   const handleSubmitComment = (e) => {
     e.preventDefault();
@@ -134,6 +135,24 @@ export default function ProgramContactActions({
             <ArrowUpRightIcon className="w-3 h-3 opacity-80 flex-shrink-0" />
           </a>
         )}
+
+        {showInstagramCta &&
+          instagrams.map((ig) => (
+            <a
+              key={ig.handle}
+              href={ig.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Abrir ${ig.display} en Instagram`}
+              className={`glass-pill inline-flex items-center justify-center gap-1.5 rounded-full font-bold text-slate-700 dark:text-slate-100 hover-accent-icon transition-all hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                compact ? 'px-3 py-1.5 text-[11px]' : 'px-3.5 py-1.5 text-xs'
+              }`}
+            >
+              <InstagramIcon className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>{ig.display}</span>
+              <ArrowUpRightIcon className="w-3 h-3 opacity-75 flex-shrink-0" />
+            </a>
+          ))}
       </div>
 
       {/* Expandable Inline Comment Composer -> Direct WhatsApp URL */}
@@ -200,13 +219,15 @@ export default function ProgramContactActions({
       )}
 
       {/* Subtle phone caption so desktop visitors also see the contact line */}
-      <div
-        className={`text-[11px] font-medium text-slate-500 dark:text-slate-400 ${
-          compact ? 'text-left' : 'text-center'
-        }`}
-      >
-        WhatsApp: <span className="font-semibold text-slate-600 dark:text-slate-300">{phone.display}</span>
-      </div>
+      {phone && (
+        <div
+          className={`text-[11px] font-medium text-slate-500 dark:text-slate-400 ${
+            compact ? 'text-left' : 'text-center'
+          }`}
+        >
+          WhatsApp: <span className="font-semibold text-slate-600 dark:text-slate-300">{phone.display}</span>
+        </div>
+      )}
     </div>
   );
 }
