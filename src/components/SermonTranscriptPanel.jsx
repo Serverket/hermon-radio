@@ -106,12 +106,13 @@ export default function SermonTranscriptPanel({
   };
 
   const handleCopy = () => {
-    const headerTitle = dateLabel ? `Sermón Pastoral · ${dateLabel}` : 'Sermón Pastoral';
+    const programLabel = sermon.programName || 'Transcripción en vivo';
+    const headerTitle = dateLabel ? `${programLabel} · ${dateLabel}` : programLabel;
     const body =
       viewTab === 'summary' && hasSummary
         ? [
             headerTitle,
-            sermon.preacher ? `Predicador: ${sermon.preacher}` : '',
+            sermon.preacher ? `Conductor: ${sermon.preacher}` : '',
             '',
             sermon.summary || '',
             keyPoints.length ? `\nPuntos clave:\n${keyPoints.map((p) => `• ${p}`).join('\n')}` : '',
@@ -122,7 +123,7 @@ export default function SermonTranscriptPanel({
             .join('\n')
         : [
             headerTitle,
-            sermon.preacher ? `Predicador: ${sermon.preacher}` : '',
+            sermon.preacher ? `Conductor: ${sermon.preacher}` : '',
             '',
             sermon.fullText || segments.map((s) => s.text).join('\n\n'),
             '\n— Radio Hermón 95.3 FM',
@@ -144,6 +145,11 @@ export default function SermonTranscriptPanel({
 
   const bodyFontClass = FONT_SIZE_CLASSES[fontScale] || FONT_SIZE_CLASSES[1];
   const dateLabel = formatCaracasDate(sermon.startedAt);
+  const programLabel = sermon.programName || 'Sermón Pastoral';
+  const headingLabel = sermon.preacher || programLabel;
+  const subHeadingLabel = sermon.preacher && sermon.programName && sermon.preacher !== sermon.programName
+    ? sermon.programName
+    : '';
 
   const cardInner = (
     <div
@@ -170,7 +176,7 @@ export default function SermonTranscriptPanel({
             ) : (
               <span className="pill-gold-soft px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1">
                 <TextIcon className="w-3 h-3" />
-                Sermón Pastoral
+                {programLabel}
               </span>
             )}
             {dateLabel && (
@@ -180,10 +186,15 @@ export default function SermonTranscriptPanel({
             )}
           </div>
 
-          {sermon.preacher && (
+          {headingLabel && (
             <h3 className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-white leading-snug">
-              {sermon.preacher}
+              {headingLabel}
             </h3>
+          )}
+          {subHeadingLabel && isLive && (
+            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              {subHeadingLabel}
+            </p>
           )}
         </div>
 
@@ -243,21 +254,23 @@ export default function SermonTranscriptPanel({
         </div>
       </div>
 
-      {/* Optional History Selector (when reading past sermons in modal) */}
+      {/* Optional History Selector (when reading past transcripts in modal) */}
       {variant === 'modal' && history.length > 1 && onSelectHistoryId && !isLive && (
         <div className="pt-2.5 flex items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex-shrink-0">
-            Domingo:
+            Emisión:
           </span>
           <select
             value={sermon.id}
             onChange={(e) => onSelectHistoryId(e.target.value)}
-            aria-label="Seleccionar sermón anterior"
+            aria-label="Seleccionar transcripción anterior"
             className="flex-1 min-w-0 glass-inner px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
           >
             {history.map((item) => (
               <option key={item.id} value={item.id}>
-                {formatCaracasDate(item.startedAt) || 'Sermón Pastoral'}
+                {[item.programName || 'Sermón Pastoral', formatCaracasDate(item.startedAt)]
+                  .filter(Boolean)
+                  .join(' · ')}
               </option>
             ))}
           </select>
@@ -392,7 +405,7 @@ export default function SermonTranscriptPanel({
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:150ms]" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:300ms]" />
                 </span>
-                <span>Escuchando el Sermón Pastoral en vivo…</span>
+                <span>Escuchando {programLabel} en vivo…</span>
               </div>
             )}
           </div>
@@ -407,8 +420,8 @@ export default function SermonTranscriptPanel({
             </span>
             <p className="text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300">
               {isLive
-                ? 'Conectado a la señal en vivo… esperando las primeras palabras del sermón.'
-                : 'La transcripción en vivo inicia automáticamente cada domingo a las 11:00 AM.'}
+                ? 'Conectado a la señal en vivo… esperando las primeras palabras.'
+                : 'La transcripción en vivo se activa automáticamente durante el programa.'}
             </p>
           </div>
         )}
@@ -431,7 +444,7 @@ export default function SermonTranscriptPanel({
 
       {/* Subtle Footer Note */}
       <div className="pt-2.5 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-        <span className="whitespace-nowrap">Domingos 11:00 AM · 95.3 FM</span>
+        <span className="whitespace-nowrap">Radio Hermón 95.3 FM</span>
         <span className="whitespace-nowrap">Transcripción IA</span>
       </div>
     </div>
@@ -465,7 +478,8 @@ export function FullscreenTranscriptRibbon({ sermon, onExpand }) {
   const [collapsed, setCollapsed] = useState(false);
   if (!sermon || sermon.status !== 'live') return null;
   const lastSeg = sermon.segments?.[sermon.segments.length - 1];
-  const latestText = lastSeg?.text || 'Escuchando el Sermón Pastoral en vivo…';
+  const latestText = lastSeg?.text || 'Escuchando en vivo…';
+  const ribbonLabel = sermon.preacher || sermon.programName || 'Radio Hermón';
 
   if (collapsed) {
     return (
@@ -485,7 +499,7 @@ export function FullscreenTranscriptRibbon({ sermon, onExpand }) {
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Transcripción en vivo · {sermon.preacher || 'Sermón Pastoral'}
+          Transcripción en vivo · {ribbonLabel}
         </span>
         <div className="flex items-center gap-1.5">
           {onExpand && (

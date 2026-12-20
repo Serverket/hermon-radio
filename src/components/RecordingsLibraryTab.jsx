@@ -59,12 +59,8 @@ export default function RecordingsLibraryTab({
   currentProgramName = '',
   defaultStreamId = 'radiohermon_live',
   isVertical = false,
-  sermonTranscript = null,
-  sermonTranscriptBusy = false,
   onStartRecording,
   onStopRecording,
-  onStartSermonTranscript,
-  onStopSermonTranscript,
   onUpdateRecording,
   onDeleteRecording,
   onDownloadRecording,
@@ -229,56 +225,28 @@ export default function RecordingsLibraryTab({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {sermonTranscript?.configured && (
-            sermonTranscript.active ? (
-              <button
-                type="button"
-                disabled={sermonTranscriptBusy || sermonTranscript.active.status === 'summarizing'}
-                onClick={onStopSermonTranscript}
-                className="px-3 py-1.5 rounded-xl glass-pill text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
-                title="Detener transcripción en vivo del Sermón Pastoral y generar resumen"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                {sermonTranscript.active.status === 'summarizing' ? 'Resumiendo…' : 'Detener texto'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={sermonTranscriptBusy}
-                onClick={onStartSermonTranscript}
-                className="px-3 py-1.5 rounded-xl glass-pill text-slate-700 dark:text-slate-200 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
-                title="Iniciar transcripción en vivo para oyentes (automática domingos 11:00-12:00)"
-              >
-                <TextIcon className="w-3.5 h-3.5" />
-                Transcribir
-              </button>
-            )
-          )}
-
-          {active ? (
-            <button
-              type="button"
-              disabled={busy || active.status === 'processing'}
-              onClick={onStopRecording}
-              className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
-            >
-              <StopIcon className="w-3 h-3" />
-              Detener y Guardar
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onStartRecording?.({ streamId: defaultStreamId })}
-              className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
-              title="Grabar el programa en curso (audio Icecast + video si hay cámara activa)"
-            >
-              <RecordDotIcon className="w-3 h-3" />
-              Grabar programa
-            </button>
-          )}
-        </div>
+        {active ? (
+          <button
+            type="button"
+            disabled={busy || active.status === 'processing'}
+            onClick={onStopRecording}
+            className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+          >
+            <StopIcon className="w-3 h-3" />
+            Detener y Guardar
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onStartRecording?.({ streamId: defaultStreamId })}
+            className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            title="Grabar el programa en curso (audio Icecast + video si hay cámara activa)"
+          >
+            <RecordDotIcon className="w-3 h-3" />
+            Grabar programa
+          </button>
+        )}
       </div>
 
       {/* Search & Filters */}

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { seedProgramasDocument } from './programas.js';
 import {
   extractBibleReferences,
   cleanTranscriptChunk,
@@ -201,12 +202,44 @@ test('SermonTranscriptManager auto-scheduler respects Sunday 11:00-12:00 window 
   await manager.checkScheduleTick(new Date('2026-12-20T16:01:00Z'));
   assert.equal(manager.active, null);
 
-  // Manual stop during next Sunday 11:10 VET prevents immediate auto-restart same day
+  // Manual stop during next Sunday 11:10 VET prevents immediate auto-restart same slot
   await manager.checkScheduleTick(new Date('2026-12-27T15:05:00Z'));
   assert.ok(manager.active);
   await manager.stop({ manual: true });
-  manager.manuallyStoppedDateKey = '2026-12-27';
+  manager.manuallyStoppedSlotKey = '2026-12-27:sermon-pastoral';
   await manager.checkScheduleTick(new Date('2026-12-27T15:20:00Z'));
+  assert.equal(manager.active, null);
+});
+
+test('SermonTranscriptManager built-in auto-scheduler handles both Sermón Pastoral and Seguidores de Cristo cleanly', async () => {
+  const doc = seedProgramasDocument();
+  const manager = new SermonTranscriptManager({
+    togetherApiKey: 'tgp_test',
+    audioStreamUrl: 'https://example.invalid/stream',
+    autoSchedule: true,
+    getProgramas: () => doc,
+    summarizeFn: async ({ scriptures }) => ({ summary: '', keyPoints: [], scriptures }),
+  });
+  manager.startCaptureProcess = async () => {};
+
+  // Sunday 11:10 VET (15:10Z) -> Sermón Pastoral with Pastor Nelgar Rondón
+  await manager.checkScheduleTick(new Date('2026-12-20T15:10:00Z'));
+  assert.equal(manager.active?.programId, 'sermon-pastoral');
+  assert.equal(manager.active?.programName, 'Sermón Pastoral');
+  assert.equal(manager.active?.preacher, 'Pastor Nelgar Rondón');
+
+  // Sunday 15:10 VET (19:10Z, El Clamor de Mi Pueblo - not in auto list) -> stops cleanly
+  await manager.checkScheduleTick(new Date('2026-12-20T19:10:00Z'));
+  assert.equal(manager.active, null);
+
+  // Sunday 16:15 VET (20:15Z) -> Seguidores de Cristo (no Pastor Nelgar label!)
+  await manager.checkScheduleTick(new Date('2026-12-20T20:15:00Z'));
+  assert.equal(manager.active?.programId, 'seguidores-de-cristo');
+  assert.equal(manager.active?.programName, 'Seguidores de Cristo');
+  assert.equal(manager.active?.preacher, '');
+
+  // Sunday 18:01 VET (22:01Z) -> auto-stops cleanly
+  await manager.checkScheduleTick(new Date('2026-12-20T22:01:00Z'));
   assert.equal(manager.active, null);
 });
 

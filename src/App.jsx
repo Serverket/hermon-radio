@@ -20,8 +20,6 @@ import {
   fetchSermonTranscript,
   fetchSermonTranscriptById,
   subscribeSermonTranscript,
-  startSermonTranscript as apiStartSermonTranscript,
-  stopSermonTranscript as apiStopSermonTranscript,
 } from './sermonTranscriptClient';
 import {
   getDevPreviewConfig,
@@ -165,7 +163,7 @@ const imageSchedule = [
   { day: 0, time: '07:00', duration: 120, image: '/programs/regular/Micasayyo.webp', name: 'Mi Casa y Yo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 0, time: '11:00', duration: 60, image: '/programs/regular/SermonPastoral.webp', name: 'Sermón Pastoral', header: 'Estás en sintonía de', footer: 'Palabra y enseñanza pastoral en vivo desde Iglesia Evangélica Hermón con el Pastor Nelgar Rondón · Transcripción en vivo disponible', conductor: 'Pastor Nelgar Rondón', programId: 'sermon-pastoral' },
   { day: 0, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
-  { day: 0, time: '16:00', duration: 120, images: ['/programs/regular/seguidoresdecristo1.webp', '/programs/regular/seguidoresdecristo2.webp', '/programs/regular/seguidoresdecristo4.webp'], name: 'Seguidores de Cristo', header: 'Estás en sintonía de', footer: '¿Con qué limpiará el joven su camino? Con guardar tu palabra. - Salmos 119:9' },
+  { day: 0, time: '16:00', duration: 120, images: ['/programs/regular/seguidoresdecristo1.webp', '/programs/regular/seguidoresdecristo2.webp', '/programs/regular/seguidoresdecristo4.webp'], name: 'Seguidores de Cristo', header: 'Estás en sintonía de', footer: '¿Con qué limpiará el joven su camino? Con guardar tu palabra. - Salmos 119:9', programId: 'seguidores-de-cristo' },
 ];
 
 const adSchedule = [
@@ -232,7 +230,6 @@ function App() {
       ],
     };
   });
-  const [sermonTranscriptBusy, setSermonTranscriptBusy] = useState(false);
   const [selectedPastSermon, setSelectedPastSermon] = useState(null);
   const [sermonModalOpen, setSermonModalOpen] = useState(
     () => devPreview?.mode === 'sermon_summary'
@@ -794,36 +791,6 @@ function App() {
     };
   }, [devPreview]);
 
-  const handleStartSermonTranscript = async () => {
-    if (!OVERLAY_BASE_URL || !adminAuthed) return;
-    setSermonTranscriptBusy(true);
-    try {
-      const res = await apiStartSermonTranscript(OVERLAY_BASE_URL, adminCreds, {});
-      if (res?.snapshot) setSermonTranscript(res.snapshot);
-      showToast('Transcripción en vivo iniciada para los oyentes');
-    } catch (err) {
-      if (err.message === 'unauthorized') setAdminAuthed(false);
-      showToast(err.message || 'No se pudo iniciar la transcripción', 'error');
-    } finally {
-      setSermonTranscriptBusy(false);
-    }
-  };
-
-  const handleStopSermonTranscript = async () => {
-    if (!OVERLAY_BASE_URL || !adminAuthed) return;
-    setSermonTranscriptBusy(true);
-    try {
-      const res = await apiStopSermonTranscript(OVERLAY_BASE_URL, adminCreds);
-      if (res?.snapshot) setSermonTranscript(res.snapshot);
-      showToast('Transcripción finalizada y resumen guardado');
-    } catch (err) {
-      if (err.message === 'unauthorized') setAdminAuthed(false);
-      showToast(err.message || 'No se pudo detener la transcripción', 'error');
-    } finally {
-      setSermonTranscriptBusy(false);
-    }
-  };
-
   const handleSelectPastSermon = async (id) => {
     if (!id) return;
     if (devPreview) return;
@@ -917,7 +884,15 @@ function App() {
   const isFullscreenOverlay = overlayVisibleNow && liveOverlay?.position === 'fullscreen';
   const activeProgramAds = isFullscreenOverlay ? [] : normalizeProgramAds(currentImage);
   const hasSideAds = activeProgramAds.length > 0;
-  const isSermonSlotNow = currentImage?.programId === 'sermon-pastoral' || currentImage?.name === 'Sermón Pastoral';
+  const autoTranscriptProgramIds = Array.isArray(sermonTranscript?.autoProgramIds)
+    ? sermonTranscript.autoProgramIds
+    : ['sermon-pastoral', 'seguidores-de-cristo'];
+  const isSermonSlotNow = Boolean(
+    currentImage &&
+      (autoTranscriptProgramIds.includes(currentImage.programId) ||
+        currentImage.name === 'Sermón Pastoral' ||
+        currentImage.name === 'Seguidores de Cristo')
+  );
   const liveSermon = sermonTranscript?.active || null;
   const latestSermon = sermonTranscript?.latest || null;
   const displayedSermon = liveSermon || selectedPastSermon || latestSermon || null;
@@ -1310,11 +1285,11 @@ function App() {
                   <button
                     type="button"
                     onClick={() => setSermonModalOpen(true)}
-                    title="Leer transcripción y resumen del último Sermón Pastoral"
+                    title={`Leer transcripción y resumen de ${displayedSermon.programName || 'la última emisión'}`}
                     className="pill-gold-soft px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center gap-1.5 hover:scale-[1.03] transition-transform focus:outline-none focus:ring-2 focus:ring-amber-400"
                   >
                     <TextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" />
-                    <span>Sermón</span>
+                    <span>{displayedSermon.programId === 'sermon-pastoral' ? 'Sermón' : 'Transcripción'}</span>
                   </button>
                 )}
               </div>
@@ -1457,14 +1432,10 @@ function App() {
           onOpenBible={openBible}
           recordingSnapshot={recordingSnapshot}
           recordingBusy={recordingBusy}
-          sermonTranscript={sermonTranscript}
-          sermonTranscriptBusy={sermonTranscriptBusy}
           programs={programasDocument?.programs || []}
           currentProgramName={currentImage?.name || ''}
           onStartRecording={handleStartRecording}
           onStopRecording={handleStopRecording}
-          onStartSermonTranscript={handleStartSermonTranscript}
-          onStopSermonTranscript={handleStopSermonTranscript}
           onUpdateRecording={handleUpdateRecording}
           onDeleteRecording={handleDeleteRecording}
           onDownloadRecording={handleDownloadRecording}
@@ -1685,8 +1656,10 @@ function App() {
           scheduleDocument={programasDocument}
           canEdit={adminAuthed}
           onSaveDocument={saveProgramSchedule}
+          autoTranscriptProgramIds={autoTranscriptProgramIds}
           hasSermonTranscript={Boolean(displayedSermon)}
           sermonTranscriptLive={Boolean(liveSermon)}
+          liveTranscriptProgramId={liveSermon?.programId || ''}
           onOpenSermonTranscript={() => setSermonModalOpen(true)}
           initialSelectedProgramId={devPreview?.mode === 'sermon_schedule' ? 'sermon-pastoral' : ''}
         />

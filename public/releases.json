@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.1",
-    "note": "Fix Academia Twin Tongues typo and auto-link Instagram handles across programs and sponsors"
+    "version": "3.5.2",
+    "note": "Built-in program-aware live transcription for Sermón Pastoral and Seguidores de Cristo"
   },
   "history": [
+    {
+      "version": "3.5.1",
+      "note": "Fix Academia Twin Tongues typo and auto-link Instagram handles across programs and sponsors"
+    },
     {
       "version": "3.5.0",
       "note": "Unified recordings dock, Sermón Pastoral cover, and live Together AI transcription with Spanish Bible citations"

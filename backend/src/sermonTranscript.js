@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { currentProgram } from './programas.js';
 import {
   extractBibleReferences,
   extractBibleCitationsDetailed,
@@ -15,6 +16,11 @@ export const DEFAULT_SUMMARY_MODEL = 'deepseek-ai/DeepSeek-V4.1-Flash';
 export const DEFAULT_TOGETHER_BASE = 'https://api.together.xyz/v1';
 export const DEFAULT_PREACHER = 'Pastor Nelgar Rondón';
 export const DEFAULT_SERMON_PROGRAM_ID = 'sermon-pastoral';
+export const DEFAULT_SERMON_PROGRAM_NAME = 'Sermón Pastoral';
+export const DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS = [
+  'sermon-pastoral',
+  'seguidores-de-cristo',
+];
 export const DEFAULT_CHUNK_SECONDS = 20;
 export const DEFAULT_MAX_HISTORY = 24;
 
@@ -88,14 +94,14 @@ export function isSermonScheduleWindow(
   return parts.minutes >= start && parts.minutes < end;
 }
 
-export function formatCaracasSermonTitle(date = new Date()) {
+export function formatCaracasSermonTitle(date = new Date(), programName = DEFAULT_SERMON_PROGRAM_NAME) {
   const formatted = new Intl.DateTimeFormat('es-VE', {
     timeZone: CARACAS_TZ,
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   }).format(date);
-  return `Sermón Pastoral · ${formatted}`;
+  return `${String(programName || DEFAULT_SERMON_PROGRAM_NAME).trim()} · ${formatted}`;
 }
 
 export function buildSermonFfmpegArgs({ streamUrl, outputPattern, chunkSeconds = DEFAULT_CHUNK_SECONDS }) {
@@ -159,8 +165,9 @@ export async function summarizeSermonWithTogether({
   apiKey,
   apiBase = DEFAULT_TOGETHER_BASE,
   model = DEFAULT_SUMMARY_MODEL,
-  title = 'Sermón Pastoral',
-  preacher = DEFAULT_PREACHER,
+  programName = DEFAULT_SERMON_PROGRAM_NAME,
+  title = DEFAULT_SERMON_PROGRAM_NAME,
+  preacher = '',
   fullText = '',
   scriptures = [],
   fetchImpl = fetch,
@@ -171,9 +178,9 @@ export async function summarizeSermonWithTogether({
   const excerpt = fullText.length > 18000 ? `${fullText.slice(0, 14000)}\n...\n${fullText.slice(-3800)}` : fullText;
   const system = [
     'Eres un asistente editorial cristiano evangélico de Radio Hermón 95.3 FM (Iglesia Evangélica Hermón).',
-    'Recibirás la transcripción automática en español de un Sermón Pastoral.',
+    `Recibirás la transcripción automática en español del programa "${programName || DEFAULT_SERMON_PROGRAM_NAME}".`,
     'Devuelve EXCLUSIVAMENTE un objeto JSON válido con las claves:',
-    '- "summary": resumen pastoral claro y fiel de 2 a 4 oraciones en español.',
+    '- "summary": resumen claro y fiel de 2 a 4 oraciones en español.',
     '- "keyPoints": arreglo de 3 a 5 puntos clave concretos y edificantes (frases cortas).',
     '- "scriptures": arreglo de citas bíblicas mencionadas (ej. ["Juan 3:16", "Salmos 23:1"]).',
     'No inventes doctrinas ni citas que no estén presentes en el texto.',
@@ -195,7 +202,7 @@ export async function summarizeSermonWithTogether({
         { role: 'system', content: system },
         {
           role: 'user',
-          content: `Título: ${title}\nPredicador: ${preacher}\nCitas detectadas: ${scriptures.join(', ') || 'ninguna'}\n\nTranscripción:\n${excerpt}`,
+          content: `Programa: ${programName || title}\n${preacher ? `Conductor/Predicador: ${preacher}\n` : ''}Citas detectadas: ${scriptures.join(', ') || 'ninguna'}\n\nTranscripción:\n${excerpt}`,
         },
       ],
     }),
@@ -227,11 +234,20 @@ export async function summarizeSermonWithTogether({
 
 function hydrateRow(row) {
   if (!row) return null;
+  const programId = row.program_id || DEFAULT_SERMON_PROGRAM_ID;
+  const inferredName =
+    row.program_name ||
+    (programId === 'seguidores-de-cristo'
+      ? 'Seguidores de Cristo'
+      : programId === DEFAULT_SERMON_PROGRAM_ID
+        ? DEFAULT_SERMON_PROGRAM_NAME
+        : String(row.title || '').split('·')[0].trim() || DEFAULT_SERMON_PROGRAM_NAME);
   return {
     id: row.id,
-    programId: row.program_id || DEFAULT_SERMON_PROGRAM_ID,
-    title: row.title || 'Sermón Pastoral',
-    preacher: row.preacher || DEFAULT_PREACHER,
+    programId,
+    programName: inferredName,
+    title: row.title || inferredName,
+    preacher: typeof row.preacher === 'string' ? row.preacher : '',
     status: row.status || 'ready',
     autoStarted: Boolean(row.auto_started),
     startedAt: row.started_at ? new Date(row.started_at).toISOString() : new Date().toISOString(),
@@ -256,6 +272,8 @@ export class SermonTranscriptManager {
     summaryModel = DEFAULT_SUMMARY_MODEL,
     chunkSeconds = DEFAULT_CHUNK_SECONDS,
     autoSchedule = true,
+    autoProgramIds = DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS,
+    getProgramas = null,
     scheduleDay = 0,
     scheduleStart = '11:00',
     scheduleDurationMin = 60,
@@ -272,6 +290,10 @@ export class SermonTranscriptManager {
     this.summaryModel = summaryModel;
     this.chunkSeconds = Math.max(8, Number(chunkSeconds) || DEFAULT_CHUNK_SECONDS);
     this.autoSchedule = Boolean(autoSchedule);
+    this.autoProgramIds = Array.isArray(autoProgramIds)
+      ? Array.from(new Set(autoProgramIds.map((id) => String(id || '').trim()).filter(Boolean)))
+      : [...DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS];
+    this.getProgramas = typeof getProgramas === 'function' ? getProgramas : null;
     this.scheduleConfig = {
       day: Number(scheduleDay),
       startTime: String(scheduleStart || '11:00'),
@@ -290,7 +312,7 @@ export class SermonTranscriptManager {
     this.schedulerTimer = null;
     this.processedFiles = new Set();
     this.processingQueue = Promise.resolve();
-    this.manuallyStoppedDateKey = '';
+    this.manuallyStoppedSlotKey = '';
     this.citationContext = null;
     this.citationContextAtMs = 0;
   }
@@ -300,6 +322,7 @@ export class SermonTranscriptManager {
       await this.pool.query(`CREATE TABLE IF NOT EXISTS sermon_transcripts (
         id TEXT PRIMARY KEY,
         program_id TEXT NOT NULL DEFAULT 'sermon-pastoral',
+        program_name TEXT NOT NULL DEFAULT '',
         title TEXT NOT NULL,
         preacher TEXT NOT NULL,
         status TEXT NOT NULL,
@@ -315,6 +338,7 @@ export class SermonTranscriptManager {
         error_message TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`);
+      await this.pool.query(`ALTER TABLE sermon_transcripts ADD COLUMN IF NOT EXISTS program_name TEXT NOT NULL DEFAULT ''`);
       // Any leftover 'live' rows from an abrupt restart are safely finalized as 'ready'
       await this.pool.query(
         `UPDATE sermon_transcripts SET status='ready', ended_at=COALESCE(ended_at, NOW()) WHERE status IN ('live', 'summarizing')`
@@ -343,14 +367,63 @@ export class SermonTranscriptManager {
     tick();
   }
 
+  resolveActiveAutoProgram(now = new Date()) {
+    if (this.getProgramas) {
+      const doc = this.getProgramas();
+      if (doc && Array.isArray(doc.programs)) {
+        const activeProg = currentProgram(doc, now);
+        if (activeProg && this.autoProgramIds.includes(activeProg.programId)) {
+          return {
+            programId: activeProg.programId,
+            programName: activeProg.name,
+            preacher: activeProg.conductor || '',
+          };
+        }
+        // Fallback: if sermon-pastoral is enabled in code but hasn't been synced into DB yet, still honor Sunday 11:00-12:00
+        if (
+          this.autoProgramIds.includes(DEFAULT_SERMON_PROGRAM_ID) &&
+          !doc.programs.some((p) => p.id === DEFAULT_SERMON_PROGRAM_ID) &&
+          isSermonScheduleWindow(now, this.scheduleConfig)
+        ) {
+          return {
+            programId: DEFAULT_SERMON_PROGRAM_ID,
+            programName: DEFAULT_SERMON_PROGRAM_NAME,
+            preacher: DEFAULT_PREACHER,
+          };
+        }
+        return null;
+      }
+    }
+    if (isSermonScheduleWindow(now, this.scheduleConfig)) {
+      return {
+        programId: DEFAULT_SERMON_PROGRAM_ID,
+        programName: DEFAULT_SERMON_PROGRAM_NAME,
+        preacher: DEFAULT_PREACHER,
+      };
+    }
+    return null;
+  }
+
   async checkScheduleTick(now = new Date()) {
     if (!this.autoSchedule || !this.togetherApiKey || !this.audioStreamUrl) return;
-    const inWindow = isSermonScheduleWindow(now, this.scheduleConfig);
+    const matched = this.resolveActiveAutoProgram(now);
     const { dateKey } = getCaracasParts(now);
 
-    if (inWindow && !this.active && this.manuallyStoppedDateKey !== dateKey) {
-      await this.start({ autoStarted: true, now });
-    } else if (!inWindow && this.active && this.active.autoStarted) {
+    if (matched) {
+      const slotKey = `${dateKey}:${matched.programId}`;
+      if (this.active && this.active.autoStarted && this.active.programId !== matched.programId) {
+        await this.stop({ manual: false });
+      }
+      if (!this.active && this.manuallyStoppedSlotKey !== slotKey) {
+        await this.start({
+          programId: matched.programId,
+          programName: matched.programName,
+          preacher: matched.preacher,
+          autoStarted: true,
+          now,
+        });
+      }
+    } else if (this.active && this.active.autoStarted) {
       await this.stop({ manual: false });
     }
   }
@@ -359,9 +432,10 @@ export class SermonTranscriptManager {
     if (!this.pool) return;
     await this.pool.query(
       `INSERT INTO sermon_transcripts
-        (id, program_id, title, preacher, status, auto_started, started_at, ended_at, duration_sec, segments, full_text, summary, key_points, scriptures, error_message)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13::jsonb,$14::jsonb,$15)
+        (id, program_id, program_name, title, preacher, status, auto_started, started_at, ended_at, duration_sec, segments, full_text, summary, key_points, scriptures, error_message)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15::jsonb,$16)
        ON CONFLICT (id) DO UPDATE SET
+         program_name=EXCLUDED.program_name,
          title=EXCLUDED.title,
          preacher=EXCLUDED.preacher,
          status=EXCLUDED.status,
@@ -376,6 +450,7 @@ export class SermonTranscriptManager {
       [
         rec.id,
         rec.programId,
+        rec.programName || '',
         rec.title,
         rec.preacher,
         rec.status,
@@ -402,6 +477,8 @@ export class SermonTranscriptManager {
     const latest = readyItems[0] || null;
     const history = readyItems.slice(0, 12).map((item) => ({
       id: item.id,
+      programId: item.programId,
+      programName: item.programName,
       title: item.title,
       preacher: item.preacher,
       startedAt: item.startedAt,
@@ -414,6 +491,7 @@ export class SermonTranscriptManager {
     return {
       configured: Boolean(this.togetherApiKey),
       autoSchedule: this.autoSchedule,
+      autoProgramIds: [...this.autoProgramIds],
       schedule: {
         ...this.scheduleConfig,
         timezone: CARACAS_TZ,
@@ -432,19 +510,38 @@ export class SermonTranscriptManager {
     return found ? { ...found } : null;
   }
 
-  async start({ title, preacher, autoStarted = false, now = new Date(), skipCapture = false } = {}) {
+  async start({
+    programId,
+    programName,
+    title,
+    preacher,
+    autoStarted = false,
+    now = new Date(),
+    skipCapture = false,
+  } = {}) {
     if (!this.togetherApiKey && !skipCapture) {
       throw new Error('TOGETHER_API_KEY no está configurada en el servidor');
     }
     if (this.active) {
       throw new Error('Ya hay una transcripción en curso');
     }
+    const resolvedProgramId = String(programId || '').trim() || DEFAULT_SERMON_PROGRAM_ID;
+    const resolvedProgramName =
+      String(programName || '').trim() ||
+      (resolvedProgramId === DEFAULT_SERMON_PROGRAM_ID ? DEFAULT_SERMON_PROGRAM_NAME : resolvedProgramId);
+    const resolvedPreacher =
+      preacher !== undefined
+        ? String(preacher || '').trim()
+        : resolvedProgramId === DEFAULT_SERMON_PROGRAM_ID
+          ? DEFAULT_PREACHER
+          : '';
     const id = `sermon_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const record = {
       id,
-      programId: DEFAULT_SERMON_PROGRAM_ID,
-      title: String(title || '').trim() || formatCaracasSermonTitle(now),
-      preacher: String(preacher || '').trim() || DEFAULT_PREACHER,
+      programId: resolvedProgramId,
+      programName: resolvedProgramName,
+      title: String(title || '').trim() || formatCaracasSermonTitle(now, resolvedProgramName),
+      preacher: resolvedPreacher,
       status: 'live',
       autoStarted: Boolean(autoStarted),
       startedAt: now.toISOString(),
@@ -541,8 +638,9 @@ export class SermonTranscriptManager {
     if (!buf || buf.length < 6000) return;
 
     const prevTail = this.active.fullText.slice(-180);
+    const speakerHint = this.active.preacher ? `, ${this.active.preacher}` : '';
     const prompt = [
-      `Sermón pastoral de Iglesia Evangélica Hermón, ${this.active.preacher}. Biblia Reina-Valera 1960 (ej. Juan 3:16, Salmos 23:1-4, 1 Corintios 13:4).`,
+      `Programa cristiano "${this.active.programName || DEFAULT_SERMON_PROGRAM_NAME}" en Radio Hermón 95.3 FM${speakerHint}. Biblia Reina-Valera 1960 (ej. Juan 3:16, Salmos 23:1-4, 1 Corintios 13:4).`,
       prevTail,
     ]
       .filter(Boolean)
@@ -602,7 +700,8 @@ export class SermonTranscriptManager {
     }
     const target = this.active;
     if (manual) {
-      this.manuallyStoppedDateKey = getCaracasParts(new Date()).dateKey;
+      const { dateKey } = getCaracasParts(new Date());
+      this.manuallyStoppedSlotKey = `${dateKey}:${target.programId}`;
     }
 
     if (this.pollTimer) {
@@ -648,6 +747,7 @@ export class SermonTranscriptManager {
           apiKey: this.togetherApiKey,
           apiBase: this.togetherApiBase,
           model: this.summaryModel,
+          programName: target.programName,
           title: target.title,
           preacher: target.preacher,
           fullText: target.fullText,

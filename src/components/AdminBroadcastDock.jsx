@@ -213,14 +213,10 @@ const AdminBroadcastDock = ({
   onOpenBible,
   recordingSnapshot = null,
   recordingBusy = false,
-  sermonTranscript = null,
-  sermonTranscriptBusy = false,
   programs = [],
   currentProgramName = '',
   onStartRecording,
   onStopRecording,
-  onStartSermonTranscript,
-  onStopSermonTranscript,
   onUpdateRecording,
   onDeleteRecording,
   onDownloadRecording,
@@ -708,12 +704,8 @@ const AdminBroadcastDock = ({
             currentProgramName={currentProgramName}
             defaultStreamId={vdoPair.streamId || 'radiohermon_live'}
             isVertical={isVertical}
-            sermonTranscript={sermonTranscript}
-            sermonTranscriptBusy={sermonTranscriptBusy}
             onStartRecording={onStartRecording}
             onStopRecording={onStopRecording}
-            onStartSermonTranscript={onStartSermonTranscript}
-            onStopSermonTranscript={onStopSermonTranscript}
             onUpdateRecording={onUpdateRecording}
             onDeleteRecording={onDeleteRecording}
             onDownloadRecording={onDownloadRecording}

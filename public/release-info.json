@@ -1,5 +1,5 @@
 {
-  "version": "3.5.1",
-  "note": "Fix Academia Twin Tongues typo and auto-link Instagram handles across programs and sponsors",
-  "date": "2026-12-20T20:10:21.418Z"
+  "version": "3.5.2",
+  "note": "Built-in program-aware live transcription for Sermón Pastoral and Seguidores de Cristo",
+  "date": "2026-12-20T20:17:51.750Z"
 }

@@ -41,8 +41,10 @@ export default function ScheduleModal({
   scheduleDocument,
   canEdit = false,
   onSaveDocument,
+  autoTranscriptProgramIds = ['sermon-pastoral', 'seguidores-de-cristo'],
   hasSermonTranscript = false,
   sermonTranscriptLive = false,
+  liveTranscriptProgramId = '',
   onOpenSermonTranscript,
   initialSelectedProgramId = '',
 }) {
@@ -320,15 +322,19 @@ export default function ScheduleModal({
                   >
                     {selectedProgram.isSpecial ? 'Evento Especial' : 'Programa Regular'}
                   </span>
-                  {selectedProgram.programId === 'sermon-pastoral' && (
+                  {autoTranscriptProgramIds.includes(selectedProgram.programId) && (
                     <span className="pill-gold-soft px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5">
-                      {sermonTranscriptLive && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
-                      {sermonTranscriptLive ? 'Transcripción en vivo' : 'Con transcripción IA'}
+                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      )}
+                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId
+                        ? 'Transcripción en vivo'
+                        : 'Con transcripción IA'}
                     </span>
                   )}
                 </div>
 
-                {selectedProgram.programId === 'sermon-pastoral' && hasSermonTranscript && onOpenSermonTranscript && (
+                {autoTranscriptProgramIds.includes(selectedProgram.programId) && hasSermonTranscript && onOpenSermonTranscript && (
                   <div className="pt-0.5">
                     <button
                       type="button"
@@ -338,7 +344,9 @@ export default function ScheduleModal({
                       }}
                       className="btn-opal-gold px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
                     >
-                      {sermonTranscriptLive ? 'Ver transcripción en vivo' : 'Leer último sermón'}
+                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId
+                        ? 'Ver transcripción en vivo'
+                        : 'Leer última transcripción'}
                     </button>
                   </div>
                 )}

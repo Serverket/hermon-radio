@@ -26,6 +26,7 @@ import {
   DEFAULT_SUMMARY_MODEL,
   DEFAULT_TOGETHER_BASE,
   DEFAULT_CHUNK_SECONDS,
+  DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS,
 } from './sermonTranscript.js';
 
 const { Pool } = pkg;
@@ -49,6 +50,9 @@ const SERMON_WHISPER_MODEL = process.env.SERMON_WHISPER_MODEL || DEFAULT_WHISPER
 const SERMON_SUMMARY_MODEL = process.env.SERMON_SUMMARY_MODEL || DEFAULT_SUMMARY_MODEL;
 const SERMON_CHUNK_SECONDS = Number(process.env.SERMON_CHUNK_SECONDS) || DEFAULT_CHUNK_SECONDS;
 const SERMON_TRANSCRIPT_AUTO = process.env.SERMON_TRANSCRIPT_AUTO !== 'false';
+const TRANSCRIPT_PROGRAM_IDS = process.env.TRANSCRIPT_PROGRAM_IDS
+  ? process.env.TRANSCRIPT_PROGRAM_IDS.split(',').map((s) => s.trim()).filter(Boolean)
+  : DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS;
 const TOKEN_SECRET = crypto
   .createHash('sha256')
   .update(`${ADMIN_USER}:${ADMIN_PASS}:${WHIP_INGEST_KEY || 'hermon-rec-token'}`)
@@ -212,7 +216,8 @@ function broadcastSermonTranscript(snapshot) {
   }
 }
 
-// Public listener-visible Live Sermon Pastoral Transcription (Together AI Whisper + LLM Summary)
+// Public listener-visible Built-in Live Program Transcription (Together AI Whisper + LLM Summary)
+// Configured from code (`DEFAULT_AUTO_TRANSCRIPT_PROGRAM_IDS`) or `TRANSCRIPT_PROGRAM_IDS` env var.
 const sermonTranscriptManager = new SermonTranscriptManager({
   pool,
   audioStreamUrl: AUDIO_STREAM_URL,
@@ -222,6 +227,8 @@ const sermonTranscriptManager = new SermonTranscriptManager({
   summaryModel: SERMON_SUMMARY_MODEL,
   chunkSeconds: SERMON_CHUNK_SECONDS,
   autoSchedule: SERMON_TRANSCRIPT_AUTO,
+  autoProgramIds: TRANSCRIPT_PROGRAM_IDS,
+  getProgramas: () => withAbsoluteAssets(programas, RADIO_PUBLIC_URL),
   onChange: broadcastSermonTranscript,
 });
 
@@ -535,9 +542,12 @@ app.get('/sermon-transcript/:id', (req, res) => {
 app.post('/sermon-transcript/start', requireAdmin, async (req, res) => {
   const body = req.body || {};
   try {
+    const activeProg = currentProgram(withAbsoluteAssets(programas, RADIO_PUBLIC_URL));
     const active = await sermonTranscriptManager.start({
+      programId: body.programId || activeProg?.programId,
+      programName: body.programName || activeProg?.name,
       title: body.title,
-      preacher: body.preacher,
+      preacher: body.preacher !== undefined ? body.preacher : activeProg?.conductor,
       autoStarted: false,
     });
     res.json({ active, snapshot: sermonTranscriptManager.getSnapshot() });
