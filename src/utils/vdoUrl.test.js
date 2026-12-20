@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_VDO_PUSH,
   DEFAULT_VDO_VIEW,
   buildYoutubeEmbedUrl,
   extractYoutubeId,
@@ -8,6 +9,7 @@ import {
   isSafeMediaUrl,
   isSameVdoStream,
   resolveVdoPair,
+  withWhipMirror,
 } from './vdoUrl.js';
 
 test('resolveVdoPair and isSameVdoStream handle default, push, view, and iframe VDO links', () => {
@@ -52,4 +54,14 @@ test('isSafeMediaUrl allows https, http, relative paths, and data:image while re
   assert.equal(isSafeMediaUrl('data:text/html,<b>bad</b>'), false);
   assert.equal(isSafeMediaUrl('hola mundo'), false);
   assert.equal(isSafeMediaUrl('   '), false);
+});
+
+test('withWhipMirror appends parallel MediaMTX WHIP target without breaking P2P push URL', () => {
+  const base = 'https://hermon-radio.duckdns.org/whip/secretkey';
+  const mirrored = withWhipMirror(DEFAULT_VDO_PUSH, base, 'radiohermon_live');
+  const parsed = new URL(mirrored);
+  assert.equal(parsed.searchParams.get('push'), 'radiohermon_live');
+  assert.equal(parsed.searchParams.get('whipout'), `${base}/radiohermon_live/whip`);
+  assert.equal(withWhipMirror(DEFAULT_VDO_PUSH, '', 'radiohermon_live'), DEFAULT_VDO_PUSH);
+  assert.equal(withWhipMirror('https://example.com/cam', base, 'radiohermon_live'), 'https://example.com/cam');
 });

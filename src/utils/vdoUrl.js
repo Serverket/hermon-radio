@@ -150,6 +150,27 @@ export function resolveVdoPair(customInput = '') {
 }
 
 /**
+ * Appends a parallel MediaMTX WHIP mirror (`&whipout=...`) to a VDO.ninja push URL
+ * without altering standard P2P `?push` / `?view` streaming for listeners.
+ */
+export function withWhipMirror(pushUrl, whipPublishBase = '', streamId = '') {
+  const cleanPush = extractIframeSrc(pushUrl);
+  const cleanBase = String(whipPublishBase || '').trim().replace(/\/$/, '');
+  const cleanId = String(streamId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanPush || !cleanBase || !cleanId) return cleanPush;
+  try {
+    const u = new URL(/^https?:\/\//i.test(cleanPush) ? cleanPush : `https://${cleanPush}`);
+    if (!u.hostname.includes('vdo.ninja') && !u.hostname.includes('obs.ninja')) return cleanPush;
+    if (!u.searchParams.has('whipout')) {
+      u.searchParams.set('whipout', `${cleanBase}/${encodeURIComponent(cleanId)}/whip`);
+    }
+    return u.toString();
+  } catch {
+    return cleanPush;
+  }
+}
+
+/**
  * Human-readable short summary of what is currently configured/live on an overlay state.
  */
 export function getOverlayDisplayLabel(overlay) {

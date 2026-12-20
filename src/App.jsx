@@ -11,9 +11,19 @@ import AnimatedBackground from './components/AnimatedBackground';
 import InstallBanner from './components/InstallBanner';
 import UpdateBanner from './components/UpdateBanner';
 import AdminBroadcastDock from './components/AdminBroadcastDock';
+import RecordingsLibraryModal from './components/RecordingsLibraryModal';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
 import ScriptureOverlayCard from './components/ScriptureOverlayCard';
+import {
+  getRecordings,
+  startRecording as apiStartRecording,
+  stopRecording as apiStopRecording,
+  updateRecording as apiUpdateRecording,
+  deleteRecording as apiDeleteRecording,
+  requestDownloadUrl as apiRequestDownloadUrl,
+  subscribeRecordings,
+} from './recordingsClient';
 import { DEFAULT_OVERLAY, normalizeOverlayState } from './utils/overlayDefaults';
 import { isBibleOverlayText } from './utils/biblePassage';
 import { buildYoutubeEmbedUrl, getOverlayDisplayLabel, isVideoOverlayType } from './utils/vdoUrl';
@@ -166,6 +176,9 @@ function App() {
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [inspectedAd, setInspectedAd] = useState(null);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [showRecordingsModal, setShowRecordingsModal] = useState(false);
+  const [recordingSnapshot, setRecordingSnapshot] = useState(null);
+  const [recordingBusy, setRecordingBusy] = useState(false);
 
   const loadDraftFromStorage = () => {
     try {
@@ -432,6 +445,105 @@ function App() {
   const clearAdminSession = () => {
     setAdminCreds({ user: '', pass: '' });
     setAdminPassInput('');
+    setShowRecordingsModal(false);
+    setRecordingSnapshot(null);
+  };
+
+  // Subscribe to internal recordings state & library ONLY while authenticated as Admin
+  useEffect(() => {
+    if (!adminAuthed || !OVERLAY_BASE_URL || !adminCreds.user || !adminCreds.pass) {
+      setRecordingSnapshot(null);
+      return undefined;
+    }
+    return subscribeRecordings(OVERLAY_BASE_URL, adminCreds, setRecordingSnapshot);
+  }, [adminAuthed, adminCreds]);
+
+  const refreshRecordings = useCallback(async () => {
+    if (!adminAuthed || !OVERLAY_BASE_URL || !adminCreds.user || !adminCreds.pass) return;
+    try {
+      const snap = await getRecordings(OVERLAY_BASE_URL, adminCreds);
+      setRecordingSnapshot(snap);
+    } catch {
+      // Ignore silent refresh error
+    }
+  }, [adminAuthed, adminCreds]);
+
+  const handleStartRecording = async (payload = {}) => {
+    if (!adminAuthed || !OVERLAY_BASE_URL || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      const res = await apiStartRecording(OVERLAY_BASE_URL, adminCreds, payload);
+      if (res?.snapshot) setRecordingSnapshot(res.snapshot);
+      showToast(`Grabación iniciada: ${res?.active?.title || 'En curso'}`);
+    } catch (err) {
+      if (err.message === 'unauthorized') {
+        setAdminAuthed(false);
+        showToast('Vuelve a iniciar sesión para grabar', 'error');
+      } else {
+        showToast(err.message || 'No se pudo iniciar la grabación', 'error');
+      }
+    } finally {
+      setRecordingBusy(false);
+    }
+  };
+
+  const handleStopRecording = async () => {
+    if (!adminAuthed || !OVERLAY_BASE_URL || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      const res = await apiStopRecording(OVERLAY_BASE_URL, adminCreds);
+      if (res?.snapshot) setRecordingSnapshot(res.snapshot);
+      showToast('Grabación guardada en la Biblioteca');
+    } catch (err) {
+      if (err.message === 'unauthorized') {
+        setAdminAuthed(false);
+        showToast('Vuelve a iniciar sesión', 'error');
+      } else {
+        showToast(err.message || 'Error al detener la grabación', 'error');
+      }
+    } finally {
+      setRecordingBusy(false);
+    }
+  };
+
+  const handleUpdateRecording = async (id, patch) => {
+    if (!adminAuthed || !OVERLAY_BASE_URL) return false;
+    try {
+      const res = await apiUpdateRecording(OVERLAY_BASE_URL, adminCreds, id, patch);
+      if (res?.snapshot) setRecordingSnapshot(res.snapshot);
+      showToast('Detalles de grabación actualizados');
+      return true;
+    } catch (err) {
+      showToast(err.message || 'No se pudo actualizar la grabación', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteRecording = async (id) => {
+    if (!adminAuthed || !OVERLAY_BASE_URL) return;
+    try {
+      const res = await apiDeleteRecording(OVERLAY_BASE_URL, adminCreds, id);
+      if (res?.snapshot) setRecordingSnapshot(res.snapshot);
+      showToast('Grabación eliminada');
+    } catch (err) {
+      showToast(err.message || 'No se pudo eliminar la grabación', 'error');
+    }
+  };
+
+  const handleDownloadRecording = async (rec) => {
+    if (!adminAuthed || !OVERLAY_BASE_URL || !rec?.id) return;
+    try {
+      const { url, downloadName } = await apiRequestDownloadUrl(OVERLAY_BASE_URL, adminCreds, rec.id);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadName;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      showToast(err.message || 'No se pudo preparar la descarga', 'error');
+    }
   };
 
   const dispatchOverlayAction = async (action, payload = {}, successMessage = 'Transmisión actualizada') => {
@@ -1141,6 +1253,11 @@ function App() {
           cameraWindow={cameraWindow}
           pkgVersion={pkg.version}
           onOpenBible={openBible}
+          recordingSnapshot={recordingSnapshot}
+          recordingBusy={recordingBusy}
+          onStartRecording={handleStartRecording}
+          onStopRecording={handleStopRecording}
+          onOpenRecordings={() => setShowRecordingsModal(true)}
         />
 
         {/* Discreet Floating Admin Lock Trigger (top-right, completely hidden until hover) */}
@@ -1347,6 +1464,24 @@ function App() {
           canEdit={adminAuthed}
           onSaveDocument={saveProgramSchedule}
         />
+
+        {/* Internal Admin-Only Recordings Library (no public catalog or standalone player) */}
+        {adminAuthed && (
+          <RecordingsLibraryModal
+            isOpen={showRecordingsModal}
+            onClose={() => setShowRecordingsModal(false)}
+            snapshot={recordingSnapshot}
+            busy={recordingBusy}
+            programs={programasDocument?.programs || []}
+            currentProgramName={currentImage?.name || ''}
+            onStartRecording={handleStartRecording}
+            onStopRecording={handleStopRecording}
+            onUpdateRecording={handleUpdateRecording}
+            onDeleteRecording={handleDeleteRecording}
+            onDownloadRecording={handleDownloadRecording}
+            onRefresh={refreshRecordings}
+          />
+        )}
       </div>
     </div>
   );

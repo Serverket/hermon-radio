@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import pkg from 'pg';
@@ -10,6 +12,14 @@ import {
   applyOverlayAction,
   applyLegacyPut,
 } from './overlayState.js';
+import {
+  RecordingManager,
+  DEFAULT_AUDIO_STREAM_URL,
+  DEFAULT_RECORDINGS_QUOTA_GB,
+  createSignedToken,
+  verifySignedToken,
+  sanitizeDownloadFilename,
+} from './recordings.js';
 
 const { Pool } = pkg;
 
@@ -19,6 +29,17 @@ const ADMIN_USER = process.env.ADMIN_USER || '';
 const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const CORS_ORIGINS = (process.env.CORS_ORIGINS || '*').split(',').map((s) => s.trim());
 const RADIO_PUBLIC_URL = (process.env.RADIO_PUBLIC_URL || 'https://www.radiohermonfm.com').replace(/\/$/, '');
+const RECORDINGS_DIR = process.env.RECORDINGS_DIR || '/var/lib/hermon-radio/recordings';
+const AUDIO_STREAM_URL = process.env.AUDIO_STREAM_URL || DEFAULT_AUDIO_STREAM_URL;
+const MEDIAMTX_RTSP_BASE = process.env.MEDIAMTX_RTSP_BASE || 'rtsp://127.0.0.1:8554';
+const MEDIAMTX_API_BASE = process.env.MEDIAMTX_API_BASE || 'http://127.0.0.1:9997';
+const WHIP_PUBLIC_BASE = process.env.WHIP_PUBLIC_BASE || '';
+const WHIP_INGEST_KEY = process.env.WHIP_INGEST_KEY || '';
+const RECORDINGS_QUOTA_GB = Number(process.env.RECORDINGS_QUOTA_GB) || DEFAULT_RECORDINGS_QUOTA_GB;
+const TOKEN_SECRET = crypto
+  .createHash('sha256')
+  .update(`${ADMIN_USER}:${ADMIN_PASS}:${WHIP_INGEST_KEY || 'hermon-rec-token'}`)
+  .digest('hex');
 
 // Postgres pool (optional). If DATABASE_URL is missing, use in-memory state.
 let pool = null;
@@ -96,6 +117,7 @@ async function initDb() {
     overlay = hydrateOverlayState(rows[0]);
   }
   await initProgramasDb();
+  await recordingManager.init();
 }
 
 async function saveOverlay(nextState) {
@@ -159,6 +181,42 @@ async function saveProgramas(input) {
 
 // SSE clients
 const clients = new Set();
+const recordingClients = new Set();
+
+function broadcastRecordings(snapshot) {
+  const payload = `data: ${JSON.stringify(snapshot)}\n\n`;
+  for (const res of recordingClients) {
+    try { res.write(payload); } catch { /* drop on error */ }
+  }
+}
+
+// Internal admin-only compressed program recording manager (MediaMTX WHIP + FFmpeg Icecast)
+// NOTE: Public catalog & standalone player are intentionally omitted for now; all endpoints require Admin auth.
+const recordingManager = new RecordingManager({
+  pool,
+  recordingsDir: RECORDINGS_DIR,
+  audioStreamUrl: AUDIO_STREAM_URL,
+  mediamtxRtspBase: MEDIAMTX_RTSP_BASE,
+  mediamtxApiBase: MEDIAMTX_API_BASE,
+  whipPublicBase: WHIP_PUBLIC_BASE,
+  whipIngestKey: WHIP_INGEST_KEY,
+  quotaGb: RECORDINGS_QUOTA_GB,
+  getProgramas: () => withAbsoluteAssets(programas, RADIO_PUBLIC_URL),
+  onChange: broadcastRecordings,
+});
+
+function hasValidAdminHeader(req) {
+  if (!ADMIN_USER || !ADMIN_PASS) return false;
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Basic ')) return false;
+  const [, b64] = auth.split(' ');
+  const decoded = Buffer.from(b64, 'base64').toString('utf8');
+  const sepIdx = decoded.indexOf(':');
+  if (sepIdx < 0) return false;
+  const u = decoded.slice(0, sepIdx);
+  const p = decoded.slice(sepIdx + 1);
+  return u === ADMIN_USER && p === ADMIN_PASS;
+}
 
 function broadcast(data) {
   const payload = `data: ${JSON.stringify(data)}\n\n`;
@@ -266,6 +324,142 @@ app.get('/overlay/stream', (req, res) => {
   req.on('close', () => {
     clients.delete(res);
   });
+});
+
+// =========================================================================
+// Internal Admin Recordings API (MediaMTX WHIP + FFmpeg Icecast)
+// Strictly private (requireAdmin or short-lived HMAC token issued to Admin)
+// =========================================================================
+
+app.get('/recordings', requireAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json(await recordingManager.getSnapshot());
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/recordings/stream-token', requireAdmin, (req, res) => {
+  const token = createSignedToken(TOKEN_SECRET, { scope: 'recordings-stream' }, 12 * 3600);
+  res.json({ token });
+});
+
+app.get('/recordings/stream', async (req, res) => {
+  const tok = verifySignedToken(TOKEN_SECRET, String(req.query.token || ''));
+  if (!hasValidAdminHeader(req) && tok?.scope !== 'recordings-stream') {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'Access-Control-Allow-Origin': req.headers.origin || '*',
+  });
+  try {
+    const snap = await recordingManager.getSnapshot();
+    res.write(`data: ${JSON.stringify(snap)}\n\n`);
+  } catch {
+    // Ignore initial snapshot error
+  }
+  recordingClients.add(res);
+  const keepalive = setInterval(() => {
+    try { res.write(': keepalive\n\n'); } catch { /* ignore */ }
+  }, 25000);
+  req.on('close', () => {
+    clearInterval(keepalive);
+    recordingClients.delete(res);
+  });
+});
+
+app.post('/recordings/start', requireAdmin, async (req, res) => {
+  const body = req.body || {};
+  try {
+    const active = await recordingManager.startRecording({
+      title: body.title,
+      programId: body.programId,
+      programName: body.programName,
+      conductor: body.conductor,
+      notes: body.notes,
+      tags: body.tags,
+      streamId: body.streamId || 'radiohermon_live',
+      actor: body.deviceId || req.headers['x-device-id'] || '',
+    });
+    res.json({ active, snapshot: await recordingManager.getSnapshot() });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/recordings/stop', requireAdmin, async (req, res) => {
+  try {
+    const recording = await recordingManager.stopRecording();
+    res.json({ recording, snapshot: await recordingManager.getSnapshot() });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.patch('/recordings/:id', requireAdmin, async (req, res) => {
+  try {
+    const recording = await recordingManager.updateRecording(req.params.id, req.body || {});
+    res.json({ recording, snapshot: await recordingManager.getSnapshot() });
+  } catch (error) {
+    const status = /no encontrada/i.test(error.message) ? 404 : 400;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+app.post('/recordings/:id/download-token', requireAdmin, async (req, res) => {
+  try {
+    const rec = await recordingManager.getById(req.params.id);
+    if (!rec || rec.status !== 'ready' || !rec.filename) {
+      return res.status(404).json({ error: 'Archivo de grabación no disponible' });
+    }
+    const filePath = recordingManager.resolveRecordingPath(rec.filename);
+    if (!filePath) return res.status(404).json({ error: 'Archivo no encontrado en disco' });
+    const ext = path.extname(rec.filename) || (rec.hasVideo ? '.mp4' : '.m4a');
+    const downloadName = sanitizeDownloadFilename(rec.title, rec.startedAt, ext);
+    const token = createSignedToken(TOKEN_SECRET, { scope: 'recording-download', id: rec.id }, 120);
+    res.json({
+      token,
+      downloadName,
+      url: `/recordings/${encodeURIComponent(rec.id)}/download?token=${encodeURIComponent(token)}`,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/recordings/:id/download', async (req, res) => {
+  const tok = verifySignedToken(TOKEN_SECRET, String(req.query.token || ''));
+  const authorized =
+    hasValidAdminHeader(req) || (tok?.scope === 'recording-download' && tok?.id === req.params.id);
+  if (!authorized) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  try {
+    const rec = await recordingManager.getById(req.params.id);
+    if (!rec || !rec.filename) return res.status(404).json({ error: 'Grabación no encontrada' });
+    const filePath = recordingManager.resolveRecordingPath(rec.filename);
+    if (!filePath) return res.status(404).json({ error: 'Archivo no encontrado en disco' });
+    const ext = path.extname(rec.filename) || (rec.hasVideo ? '.mp4' : '.m4a');
+    const downloadName = sanitizeDownloadFilename(rec.title, rec.startedAt, ext);
+    res.set('Cache-Control', 'no-store');
+    res.download(filePath, downloadName);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/recordings/:id', requireAdmin, async (req, res) => {
+  try {
+    const result = await recordingManager.deleteRecording(req.params.id);
+    res.json({ ...result, snapshot: await recordingManager.getSnapshot() });
+  } catch (error) {
+    const status = /no encontrada/i.test(error.message) ? 404 : 400;
+    res.status(status).json({ error: error.message });
+  }
 });
 
 initDb().then(() => {
