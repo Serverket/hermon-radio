@@ -281,6 +281,7 @@ export class SermonTranscriptManager {
     transcribeFn = transcribeChunkWithTogether,
     summarizeFn = summarizeSermonWithTogether,
     spawnImpl = spawn,
+    reconnectDelayMs = 8000,
   } = {}) {
     this.pool = pool;
     this.audioStreamUrl = audioStreamUrl;
@@ -303,6 +304,7 @@ export class SermonTranscriptManager {
     this.transcribeFn = transcribeFn;
     this.summarizeFn = summarizeFn;
     this.spawnImpl = spawnImpl;
+    this.reconnectDelayMs = Math.max(50, Number(reconnectDelayMs) || 8000);
 
     this.items = [];
     this.active = null;
@@ -310,6 +312,9 @@ export class SermonTranscriptManager {
     this.tempDir = '';
     this.pollTimer = null;
     this.schedulerTimer = null;
+    this.reconnectTimer = null;
+    this.captureSeq = 0;
+    this.stopping = false;
     this.processedFiles = new Set();
     this.processingQueue = Promise.resolve();
     this.manuallyStoppedSlotKey = '';
@@ -569,8 +574,22 @@ export class SermonTranscriptManager {
   }
 
   async startCaptureProcess(record) {
+    this.stopping = false;
+    this.captureSeq = 0;
     this.tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `hermon-sermon-${record.id}-`));
-    const pattern = path.join(this.tempDir, 'chunk_%05d.mp3');
+    this.spawnFfmpegCapture();
+
+    this.pollTimer = setInterval(() => {
+      this.scanCompletedChunks(false).catch(() => {});
+    }, 2500);
+    if (typeof this.pollTimer.unref === 'function') this.pollTimer.unref();
+  }
+
+  spawnFfmpegCapture() {
+    if (!this.active || this.stopping || !this.tempDir) return;
+    this.captureSeq += 1;
+    const seqPrefix = String(this.captureSeq).padStart(3, '0');
+    const pattern = path.join(this.tempDir, `chunk_${seqPrefix}_%05d.mp3`);
     const args = buildSermonFfmpegArgs({
       streamUrl: this.audioStreamUrl,
       outputPattern: pattern,
@@ -590,12 +609,16 @@ export class SermonTranscriptManager {
       if (this.ffmpegProc === proc) {
         this.ffmpegProc = null;
       }
+      if (this.active && !this.stopping) {
+        this.scanCompletedChunks(true).catch(() => {});
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this.spawnFfmpegCapture();
+        }, this.reconnectDelayMs);
+        if (typeof this.reconnectTimer.unref === 'function') this.reconnectTimer.unref();
+      }
     });
-
-    this.pollTimer = setInterval(() => {
-      this.scanCompletedChunks(false).catch(() => {});
-    }, 2500);
-    if (typeof this.pollTimer.unref === 'function') this.pollTimer.unref();
   }
 
   async scanCompletedChunks(includeLast = false) {
@@ -603,7 +626,7 @@ export class SermonTranscriptManager {
     let entries;
     try {
       entries = (await fs.readdir(this.tempDir))
-        .filter((f) => /^chunk_\d+\.mp3$/.test(f))
+        .filter((f) => /^chunk_(?:\d+_)?\d+\.mp3$/.test(f))
         .sort();
     } catch {
       return;
@@ -699,6 +722,11 @@ export class SermonTranscriptManager {
       throw new Error('No hay ninguna transcripción activa');
     }
     const target = this.active;
+    this.stopping = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (manual) {
       const { dateKey } = getCaracasParts(new Date());
       this.manuallyStoppedSlotKey = `${dateKey}:${target.programId}`;

@@ -269,3 +269,39 @@ test('SermonTranscriptManager carries Bible context across chunks up to 5 min an
   );
   assert.deepEqual(seg3.references, []);
 });
+
+test('SermonTranscriptManager automatically reconnects ffmpeg if stream drops and stops retrying cleanly on stop()', async () => {
+  const { EventEmitter } = await import('node:events');
+  const spawned = [];
+  const fakeSpawn = () => {
+    const proc = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.kill = () => {
+      proc.emit('exit', 0);
+    };
+    spawned.push(proc);
+    return proc;
+  };
+
+  const manager = new SermonTranscriptManager({
+    togetherApiKey: 'tgp_test',
+    audioStreamUrl: 'https://example.invalid/stream',
+    autoSchedule: false,
+    reconnectDelayMs: 60,
+    spawnImpl: fakeSpawn,
+    summarizeFn: async ({ scriptures }) => ({ summary: '', keyPoints: [], scriptures }),
+  });
+
+  await manager.start({ programId: 'seguidores-de-cristo', programName: 'Seguidores de Cristo' });
+  assert.equal(spawned.length, 1);
+
+  // Simulate SonicPanel momentarily offline -> ffmpeg exits unexpectedly
+  spawned[0].emit('exit', 1);
+  await new Promise((r) => setTimeout(r, 110));
+  assert.equal(spawned.length, 2, 'ffmpeg should auto-reconnect while transcript is live');
+
+  // Stop cancels retries cleanly
+  await manager.stop({ manual: true });
+  await new Promise((r) => setTimeout(r, 110));
+  assert.equal(spawned.length, 2, 'ffmpeg must not respawn after stop()');
+});

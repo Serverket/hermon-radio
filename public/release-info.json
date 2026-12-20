@@ -1,5 +1,5 @@
 {
-  "version": "3.5.2",
-  "note": "Built-in program-aware live transcription for Sermón Pastoral and Seguidores de Cristo",
-  "date": "2026-12-20T20:17:51.750Z"
+  "version": "3.5.3",
+  "note": "Add automatic FFmpeg stream reconnect for live transcription",
+  "date": "2026-12-20T20:21:12.778Z"
 }
