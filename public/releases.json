@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.7",
-    "note": "PWA Upgrade v2 compliance: responsive UpdateBanner on 320px+, iOS anti-zoom, Dynamic Island safe-area, boot continuity, and SSE-safe SW caching"
+    "version": "3.5.8",
+    "note": "Remove duplicate REC control bar when Grabaciones tab or camera HUD is active"
   },
   "history": [
+    {
+      "version": "3.5.7",
+      "note": "PWA Upgrade v2 compliance: responsive UpdateBanner on 320px+, iOS anti-zoom, Dynamic Island safe-area, boot continuity, and SSE-safe SW caching"
+    },
     {
       "version": "3.5.6",
       "note": "Fix transcript citations flex overlap, mobile REC bar layout, Whisper prompt-echo guard, and shorten Sermón Pastoral description"

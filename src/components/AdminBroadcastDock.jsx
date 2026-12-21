@@ -571,10 +571,11 @@ const AdminBroadcastDock = ({
 
     return (
     <div className="space-y-4">
-      {/* Live Synchronized Status, Recording Pill & Recent Sources Bar (PC 1 <-> PC 2) */}
+      {/* Live Synchronized Status, Recording Pill & Recent Sources Bar (PC 1 <-> PC 2)
+          Avoid duplicating the active recording bar when the active tab already owns its own REC control. */}
       <LiveBroadcastBar
         liveOverlay={liveOverlay}
-        activeRecording={activeRec}
+        activeRecording={isRecordingsTab || (draftOverlay.type === 'vdo' && cameraTabOpen) ? null : activeRec}
         recElapsedSec={recElapsedSec}
         recordingBusy={recordingBusy}
         busy={overlayBusy}
