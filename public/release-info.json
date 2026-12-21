@@ -1,5 +1,5 @@
 {
-  "version": "3.5.6",
-  "note": "Fix transcript citations flex overlap, mobile REC bar layout, Whisper prompt-echo guard, and shorten Sermón Pastoral description",
-  "date": "2026-12-21T01:29:25.984Z"
+  "version": "3.5.7",
+  "note": "PWA Upgrade v2 compliance: responsive UpdateBanner on 320px+, iOS anti-zoom, Dynamic Island safe-area, boot continuity, and SSE-safe SW caching",
+  "date": "2026-12-21T01:42:57.959Z"
 }

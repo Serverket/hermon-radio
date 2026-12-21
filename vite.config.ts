@@ -50,7 +50,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/(overlay|programas)/i,
+            urlPattern: /^https?:\/\/[^/]+\/(?:overlay|programas|sermon-transcript)(?:\/(?!stream(?:\/|$))[^?]*)?$/i,
             handler: "NetworkFirst",
             options: {
               cacheName: "api-cache",

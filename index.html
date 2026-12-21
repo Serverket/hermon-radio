@@ -21,6 +21,28 @@
     <meta property="og:description" content='Radio Hermón 95.3 FM — La Voz de la Federación de Iglesias "Hermón" de Venezuela.' />
     <meta property="og:image" content="https://www.radiohermonfm.com/android-chrome-512x512.png" />
     <title>Radio Hermón | Iglesia Evangélica Hermón</title>
+    <style>
+      html:has(#root:empty) {
+        background-color: #FAF8F4;
+        min-height: 100dvh;
+      }
+      @media (prefers-color-scheme: dark) {
+        html:has(#root:empty) {
+          background-color: #0D1117;
+        }
+      }
+      html:has(#root:empty) body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: min(26vmin, 112px);
+        height: min(26vmin, 112px);
+        border-radius: 26%;
+        background: url('/android-chrome-192x192.png') center/cover no-repeat;
+        box-shadow: 0 18px 42px -12px rgba(189, 143, 42, 0.35);
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

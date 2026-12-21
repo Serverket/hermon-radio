@@ -936,9 +936,12 @@ function App() {
       <InstallBanner />
 
       <div
-        className="min-h-screen w-full flex flex-col justify-center items-center px-3 sm:px-4 pt-14 sm:pt-5 pb-20 relative overflow-hidden"
+        className="min-h-screen min-h-[100dvh] w-full max-w-full flex flex-col justify-center items-center pb-20 relative overflow-x-clip"
         style={{
+          paddingTop: 'var(--nav-offset)',
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 5rem)',
+          paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+          paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
         }}
       >
         {/* Golden Silk Moving Texture Backdrop */}
@@ -951,7 +954,7 @@ function App() {
         {toast && (
           <div
             role={toast.type === 'error' ? 'alert' : 'status'}
-            className="fixed left-1/2 -translate-x-1/2 z-[1100] glass-shell px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-white shadow-xl"
+            className="fixed left-1/2 -translate-x-1/2 z-[1100] max-w-[calc(100%-1.5rem)] glass-shell px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-white shadow-xl"
             style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 5rem)' }}
           >
             <span className={toast.type === 'error' ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}>

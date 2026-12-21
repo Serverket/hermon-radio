@@ -3,6 +3,7 @@
 @import "tailwindcss/utilities";
 
 :root {
+  --nav-offset: calc(3.5rem + env(safe-area-inset-top, 0px));
   --hermon-from: #dfbc58;
   --hermon-to: #bd8f2a;
   --hermon-hero-stop: #168a65;
@@ -21,14 +22,37 @@
   --hermon-thumb-hover: rgba(189, 143, 42, 0.65);
 }
 
+@media (min-width: 640px) {
+  :root {
+    --nav-offset: calc(1.25rem + env(safe-area-inset-top, 0px));
+  }
+}
+
 @layer base {
+  html {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+  }
+
   html,
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     margin: 0;
     padding: 0;
     -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
+  }
+
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
   }
 
   body {
@@ -39,7 +63,15 @@
       radial-gradient(circle at 22% 85%, rgba(215, 227, 240, 0.72) 0%, transparent 46%),
       radial-gradient(circle at 82% 82%, rgba(245, 232, 204, 0.72) 0%, transparent 46%);
     color: #1e293b;
-    min-height: 100vh;
+  }
+
+  /* iOS Safari/WebKit auto-zoom kill switch on touch viewports */
+  @media (max-width: 767.98px), (pointer: coarse) {
+    input:not([class*="text-lg"]):not([class*="text-xl"]):not([class*="text-2xl"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
