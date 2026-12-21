@@ -1199,11 +1199,11 @@ function App() {
             ) : currentImage ? (
               <div className="glass-inner rounded-2xl p-4 space-y-3 text-center">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
                     {currentImage.header}
                   </span>
                   {currentSlotText && (
-                    <span className="pill-gold-soft text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                    <span className="pill-gold-soft text-[11px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap flex-shrink-0">
                       {currentSlotText}
                     </span>
                   )}
@@ -1290,6 +1290,25 @@ function App() {
             {/* Audio Player with Live Spectrogram & Audio-Reactive Background Sync */}
             <CustomPlayer darkMode={darkToggle} src="https://app0102.sonicpanelradio.com/8840/stream" />
 
+            {/* Mobile-only Live Transcript Jump Cue (only visible while transcribing live) */}
+            {showSideTranscript && liveSermon && (
+              <button
+                type="button"
+                onClick={() => {
+                  document
+                    .getElementById('live-transcript-panel')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="lg:hidden w-full badge-emerald-live px-3.5 py-2 rounded-2xl text-xs font-extrabold flex items-center justify-between gap-2 transition-transform active:scale-[0.99]"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+                  <span className="truncate">Transcripción en vivo disponible</span>
+                </span>
+                <span className="whitespace-nowrap flex-shrink-0">Ver ↓</span>
+              </button>
+            )}
+
             {/* Bottom Action Row: Schedule Button + Social Icons */}
             <div className="flex items-center justify-between pt-0.5">
               <button
@@ -1332,6 +1351,7 @@ function App() {
 
           {hasSideColumn && (
             <aside
+              id={showSideTranscript ? 'live-transcript-panel' : undefined}
               aria-label={showSideTranscript ? 'Transcripción del Sermón Pastoral' : 'Publicidad del programa'}
               data-aos="fade-up"
               data-aos-duration="350"

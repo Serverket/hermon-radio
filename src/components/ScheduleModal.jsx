@@ -344,10 +344,11 @@ export default function ScheduleModal({
         </div>
 
         {/* Fixed Details Panel at Bottom */}
-        <div className="border-t border-slate-200/70 dark:border-white/10 bg-white/55 dark:bg-slate-900/45 px-5 sm:px-7 py-4 max-h-[32vh] overflow-y-auto">
+        <div className="border-t border-slate-200/70 dark:border-white/10 bg-white/55 dark:bg-slate-900/45 px-4 sm:px-7 py-3.5 sm:py-4 max-h-[44vh] sm:max-h-[34vh] overflow-y-auto">
           {selectedProgram ? (
-            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-              <div className="flex-shrink-0 w-24 h-24 sm:w-28 sm:h-28 glass-inner rounded-2xl overflow-hidden flex justify-center items-center p-1">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4">
+              {/* Desktop thumbnail (side-by-side); on mobile, rendered inline with header below */}
+              <div className="hidden sm:flex flex-shrink-0 w-28 h-28 glass-inner rounded-2xl overflow-hidden justify-center items-center p-1">
                 {selectedProgram.image || (selectedProgram.images && selectedProgram.images[0]) ? (
                   <img
                     src={selectedProgram.image || selectedProgram.images[0]}
@@ -361,28 +362,45 @@ export default function ScheduleModal({
                 )}
               </div>
 
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h3 className="text-lg sm:text-xl font-extrabold text-slate-800 dark:text-white">
-                    {selectedProgram.name}
-                  </h3>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                      selectedProgram.isSpecial ? 'pill-gold-soft' : 'badge-emerald-live'
-                    }`}
-                  >
-                    {selectedProgram.isSpecial ? 'Evento Especial' : 'Programa Regular'}
-                  </span>
-                  {autoTranscriptProgramIds.includes(selectedProgram.programId) && (
-                    <span className="pill-gold-soft px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5">
-                      {liveTranscript?.programId === selectedProgram.programId && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      )}
-                      {liveTranscript?.programId === selectedProgram.programId
-                        ? 'Transcripción en vivo'
-                        : 'Con transcripción IA'}
+              <div className="flex-1 min-w-0 w-full space-y-2">
+                <div className="flex items-center sm:items-start gap-3">
+                  {/* Compact mobile thumbnail inline next to title */}
+                  <div className="sm:hidden flex-shrink-0 w-14 h-14 glass-inner rounded-2xl overflow-hidden flex justify-center items-center p-1">
+                    {selectedProgram.image || (selectedProgram.images && selectedProgram.images[0]) ? (
+                      <img
+                        src={selectedProgram.image || selectedProgram.images[0]}
+                        alt={selectedProgram.name}
+                        className="w-full h-full object-contain rounded-xl"
+                      />
+                    ) : (
+                      <span className="text-slate-400">
+                        <ImageIcon className="w-6 h-6" />
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+                    <h3 className="text-base sm:text-xl font-extrabold text-slate-800 dark:text-white leading-tight">
+                      {selectedProgram.name}
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap ${
+                        selectedProgram.isSpecial ? 'pill-gold-soft' : 'badge-emerald-live'
+                      }`}
+                    >
+                      {selectedProgram.isSpecial ? 'Evento Especial' : 'Programa Regular'}
                     </span>
-                  )}
+                    {autoTranscriptProgramIds.includes(selectedProgram.programId) && (
+                      <span className="pill-gold-soft px-2 py-0.5 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap">
+                        {liveTranscript?.programId === selectedProgram.programId && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+                        )}
+                        {liveTranscript?.programId === selectedProgram.programId
+                          ? 'Transcripción en vivo'
+                          : 'Con transcripción IA'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {(() => {

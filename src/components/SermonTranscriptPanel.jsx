@@ -338,7 +338,7 @@ export default function SermonTranscriptPanel({
           <button
             type="button"
             onClick={() => setViewTab('transcript')}
-            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-extrabold transition-all ${
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all ${
               viewTab === 'transcript' ? 'btn-opal-gold shadow-sm' : 'glass-pill text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -347,22 +347,22 @@ export default function SermonTranscriptPanel({
           <button
             type="button"
             onClick={() => setViewTab('summary')}
-            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-extrabold transition-all ${
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all ${
               viewTab === 'summary' ? 'btn-opal-gold shadow-sm' : 'glass-pill text-slate-600 dark:text-slate-300'
             }`}
           >
-            Resumen y puntos clave
+            Resumen
           </button>
         </div>
       )}
 
-      {/* Detected Clickable Bible Verses */}
+      {/* Detected Clickable Bible Verses (single scrollable strip on mobile, wraps cleanly on desktop) */}
       {scriptures.length > 0 && (
-        <div className="pt-2.5 flex items-center gap-1.5 flex-wrap">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-0.5">
+        <div className="pt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex-shrink-0 mr-0.5">
             Citas:
           </span>
-          {scriptures.slice(0, variant === 'modal' ? 12 : 6).map((cite) => {
+          {scriptures.slice(0, variant === 'modal' ? 16 : 8).map((cite) => {
             const clickable = Boolean(parseBibleCitationToSelection(cite) && onOpenBibleSelection);
             return clickable ? (
               <button
@@ -370,7 +370,7 @@ export default function SermonTranscriptPanel({
                 type="button"
                 onClick={() => handleCitationClick(cite)}
                 title={`Abrir ${cite} en Santa Biblia RVR1960`}
-                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 hover:scale-[1.03] transition-transform cursor-pointer"
+                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0 hover:scale-[1.03] transition-transform cursor-pointer"
               >
                 <BookIcon className="w-3 h-3 flex-shrink-0" />
                 <span>{cite}</span>
@@ -378,7 +378,7 @@ export default function SermonTranscriptPanel({
             ) : (
               <span
                 key={cite}
-                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
+                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0"
               >
                 <BookIcon className="w-3 h-3 flex-shrink-0" />
                 <span>{cite}</span>
@@ -552,16 +552,16 @@ export function FullscreenTranscriptRibbon({ sermon, onExpand }) {
   return (
     <div className="w-full max-w-2xl mx-auto rounded-2xl bg-slate-950/80 backdrop-blur-md border border-white/20 px-4 py-2.5 text-left text-white shadow-2xl space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Transcripción en vivo · {ribbonLabel}
+        <span className="inline-flex items-center gap-1.5 min-w-0 flex-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
+          <span className="truncate">Transcripción en vivo · {ribbonLabel}</span>
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
           {onExpand && (
             <button
               type="button"
               onClick={onExpand}
-              className="px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white"
+              className="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white whitespace-nowrap flex-shrink-0"
             >
               Ver todo
             </button>
@@ -570,7 +570,7 @@ export function FullscreenTranscriptRibbon({ sermon, onExpand }) {
             type="button"
             onClick={() => setCollapsed(true)}
             aria-label="Ocultar subtítulos en vivo"
-            className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80"
+            className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 flex-shrink-0"
           >
             <CloseIcon className="w-3 h-3" />
           </button>

@@ -612,8 +612,10 @@ const AdminBroadcastDock = ({
       {/* Row 1: Unified Tabs (Imagen | Texto | YouTube | En Vivo | Grabaciones) + Position/Fit */}
       <div className={isVertical ? 'space-y-2.5' : 'flex flex-wrap items-center gap-3'}>
         <div
-          className={`glass-inner p-1 rounded-2xl ${
-            isVertical ? 'grid grid-cols-2 gap-1' : 'flex flex-wrap items-center gap-1'
+          className={`glass-inner p-1 rounded-2xl max-w-full ${
+            isVertical
+              ? 'grid grid-cols-2 gap-1'
+              : 'flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap'
           }`}
         >
           {SOURCE_OPTIONS.map((opt) => {
@@ -626,7 +628,7 @@ const AdminBroadcastDock = ({
                 type="button"
                 title={opt.label}
                 onClick={() => selectSourceType(opt.id)}
-                className={`relative flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                className={`relative flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap flex-shrink-0 transition-all ${
                   isVertical && isRecTab ? 'col-span-2' : ''
                 } ${
                   isActiveTab
@@ -951,8 +953,15 @@ const AdminBroadcastDock = ({
                           className="px-3 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 disabled:opacity-50"
                           title="Transmitir en vivo y grabar comprimido (Video + Audio)"
                         >
-                          <RecordDotIcon className="w-3 h-3" />
-                          <span>{isVertical ? '+ Grabar' : 'Transmitir y Grabar'}</span>
+                          <RecordDotIcon className="w-3 h-3 flex-shrink-0" />
+                          {isVertical ? (
+                            <span>+ Grabar</span>
+                          ) : (
+                            <>
+                              <span className="hidden sm:inline">Transmitir y Grabar</span>
+                              <span className="sm:hidden">+ Grabar</span>
+                            </>
+                          )}
                         </button>
                       )}
                     </>

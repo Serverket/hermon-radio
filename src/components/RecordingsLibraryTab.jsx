@@ -258,13 +258,13 @@ export default function RecordingsLibraryTab({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar título, programa, conductor o etiqueta..."
-              className="flex-1 glass-inner px-3 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="flex-1 min-w-0 w-full glass-inner px-3 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
             <select
               value={programFilter}
               onChange={(e) => setProgramFilter(e.target.value)}
               aria-label="Filtrar por programa"
-              className="glass-inner px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 bg-transparent focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="w-full sm:w-auto sm:max-w-[200px] max-w-full min-w-0 truncate glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs font-semibold text-slate-700 dark:text-slate-200 bg-transparent focus:outline-none focus:ring-2 focus:ring-amber-400"
             >
               <option value="all">Todos ({recordings.length})</option>
               <option value="__special__">Especiales</option>
@@ -311,7 +311,7 @@ export default function RecordingsLibraryTab({
       )}
 
       {/* Recordings List */}
-      <div className="space-y-2.5 max-h-80 overflow-y-auto pr-0.5">
+      <div className="space-y-2.5 max-h-[42vh] sm:max-h-80 overflow-y-auto pr-0.5">
         {filteredRecordings.length === 0 ? (
           <div className="glass-inner rounded-2xl p-6 text-center space-y-1.5">
             <ArchiveIcon className="w-6 h-6 mx-auto text-slate-400" />
@@ -468,7 +468,7 @@ export default function RecordingsLibraryTab({
                           type="text"
                           value={editForm.title}
                           onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))}
-                          className="w-full glass-inner px-2.5 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          className="w-full min-w-0 glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
                         />
                       </div>
                       <div>
@@ -478,7 +478,7 @@ export default function RecordingsLibraryTab({
                         <select
                           value={editForm.programId}
                           onChange={(e) => setEditForm((f) => ({ ...f, programId: e.target.value }))}
-                          className="w-full glass-inner px-2.5 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white bg-transparent focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          className="w-full max-w-full min-w-0 truncate glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white bg-transparent focus:outline-none focus:ring-2 focus:ring-amber-400"
                         >
                           <option value="">Transmisión Especial</option>
                           {programs.map((p) => (
@@ -500,7 +500,7 @@ export default function RecordingsLibraryTab({
                           value={editForm.conductor}
                           onChange={(e) => setEditForm((f) => ({ ...f, conductor: e.target.value }))}
                           placeholder="Ej. Pastor Nelgar Rondón"
-                          className="w-full glass-inner px-2.5 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          className="w-full min-w-0 glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
                         />
                       </div>
                       <div>
@@ -519,7 +519,7 @@ export default function RecordingsLibraryTab({
                               }
                             }}
                             placeholder="sermón, especial..."
-                            className="flex-1 min-w-0 glass-inner px-2.5 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                            className="flex-1 min-w-0 glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
                           />
                           <button
                             type="button"
@@ -562,7 +562,7 @@ export default function RecordingsLibraryTab({
                         value={editForm.notes}
                         onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))}
                         placeholder="Tema, citas bíblicas, invitados..."
-                        className="w-full glass-inner px-2.5 py-1.5 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none"
+                        className="w-full min-w-0 glass-inner px-2.5 py-1.5 rounded-xl text-base sm:text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none"
                       />
                     </div>
 
