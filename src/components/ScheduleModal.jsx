@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import moment from 'moment';
 import AOS from 'aos';
 import 'aos/dist/aos.css';
-import { CalendarIcon, CloseIcon, ImageIcon } from './Icons';
+import { CalendarIcon, CloseIcon, ImageIcon, TextIcon } from './Icons';
 import ProgramContactActions from './ProgramContactActions';
 import LinkedProgramText from './LinkedProgramText';
 import { getProgramContactConfig } from '../utils/programContact';
@@ -31,6 +31,19 @@ const formatTime = (time) => {
 
 const isCultoEspecial = (program) => program.name === 'Culto Especial de Fin de Año';
 
+const formatShortCaracasDate = (iso) => {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('es-VE', {
+      timeZone: 'America/Caracas',
+      day: 'numeric',
+      month: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+};
+
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
 export default function ScheduleModal({
@@ -42,10 +55,9 @@ export default function ScheduleModal({
   canEdit = false,
   onSaveDocument,
   autoTranscriptProgramIds = ['sermon-pastoral', 'seguidores-de-cristo'],
-  hasSermonTranscript = false,
-  sermonTranscriptLive = false,
-  liveTranscriptProgramId = '',
-  onOpenSermonTranscript,
+  liveTranscript = null,
+  transcriptHistory = [],
+  onOpenTranscript,
   initialSelectedProgramId = '',
 }) {
   const [selectedProgram, setSelectedProgram] = useState(null);
@@ -139,6 +151,20 @@ export default function ScheduleModal({
 
   const scheduleData = groupScheduleByDay(schedule);
 
+  const getProgramTranscripts = (programId) => {
+    if (!programId) return [];
+    const list = [];
+    if (liveTranscript && liveTranscript.programId === programId) {
+      list.push({ ...liveTranscript, isLive: true });
+    }
+    for (const item of transcriptHistory) {
+      if (item.programId === programId && item.id !== liveTranscript?.id) {
+        list.push({ ...item, isLive: false });
+      }
+    }
+    return list;
+  };
+
   const renderProgramCard = (program, idx) => {
     const isSelected = selectedProgram === program;
     const dotClass = program.isSpecial
@@ -146,6 +172,8 @@ export default function ScheduleModal({
         ? 'bg-amber-500'
         : 'bg-rose-500'
       : 'bg-emerald-500';
+    const programTranscripts = getProgramTranscripts(program.programId);
+    const isLiveTranscript = programTranscripts.some((t) => t.isLive);
 
     return (
       <button
@@ -175,6 +203,29 @@ export default function ScheduleModal({
                   : program.duration
                 : formatDuration(program.duration)}
             </div>
+            {programTranscripts.length > 0 && (
+              <div className="mt-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    isLiveTranscript ? 'badge-emerald-live' : 'pill-gold-soft'
+                  }`}
+                >
+                  {isLiveTranscript ? (
+                    <>
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      En vivo · Texto
+                    </>
+                  ) : (
+                    <>
+                      <TextIcon className="w-2.5 h-2.5" />
+                      {programTranscripts.length === 1
+                        ? 'Transcripción'
+                        : `${programTranscripts.length} transcripciones`}
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </button>
@@ -324,32 +375,60 @@ export default function ScheduleModal({
                   </span>
                   {autoTranscriptProgramIds.includes(selectedProgram.programId) && (
                     <span className="pill-gold-soft px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5">
-                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId && (
+                      {liveTranscript?.programId === selectedProgram.programId && (
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                       )}
-                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId
+                      {liveTranscript?.programId === selectedProgram.programId
                         ? 'Transcripción en vivo'
                         : 'Con transcripción IA'}
                     </span>
                   )}
                 </div>
 
-                {autoTranscriptProgramIds.includes(selectedProgram.programId) && hasSermonTranscript && onOpenSermonTranscript && (
-                  <div className="pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose?.();
-                        onOpenSermonTranscript();
-                      }}
-                      className="btn-opal-gold px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
-                    >
-                      {sermonTranscriptLive && liveTranscriptProgramId === selectedProgram.programId
-                        ? 'Ver transcripción en vivo'
-                        : 'Leer última transcripción'}
-                    </button>
-                  </div>
-                )}
+                {(() => {
+                  const items = getProgramTranscripts(selectedProgram.programId);
+                  if (items.length === 0 || !onOpenTranscript) return null;
+                  return (
+                    <div className="pt-0.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex-shrink-0 mr-0.5">
+                        {items.length > 1 ? 'Emisiones:' : 'Transcripción:'}
+                      </span>
+                      {items.map((item, idx) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose?.();
+                            onOpenTranscript(item.id, selectedProgram.programId);
+                          }}
+                          className={`px-3 py-1 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 flex-shrink-0 transition-transform hover:scale-[1.03] ${
+                            item.isLive
+                              ? 'badge-emerald-live'
+                              : idx === 0
+                                ? 'btn-opal-gold shadow-sm'
+                                : 'glass-pill text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {item.isLive ? (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              <span>Ver en vivo</span>
+                            </>
+                          ) : (
+                            <>
+                              <TextIcon className="w-3 h-3 flex-shrink-0" />
+                              <span>
+                                {items.length === 1
+                                  ? `Leer (${formatShortCaracasDate(item.startedAt) || 'reciente'})`
+                                  : formatShortCaracasDate(item.startedAt) || `Emisión ${idx + 1}`}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
                   <div>

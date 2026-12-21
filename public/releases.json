@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.3",
-    "note": "Add automatic FFmpeg stream reconnect for live transcription"
+    "version": "3.5.4",
+    "note": "New Sermón Pastoral cover, dynamic schedule transcript switcher, and DeepSeek summary fix"
   },
   "history": [
+    {
+      "version": "3.5.3",
+      "note": "Add automatic FFmpeg stream reconnect for live transcription"
+    },
     {
       "version": "3.5.2",
       "note": "Built-in program-aware live transcription for Sermón Pastoral and Seguidores de Cristo"

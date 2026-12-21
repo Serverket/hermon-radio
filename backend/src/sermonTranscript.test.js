@@ -135,30 +135,38 @@ test('transcribeChunkWithTogether sends Bearer auth, User-Agent, and cleans hall
   );
 });
 
-test('summarizeSermonWithTogether parses JSON summary and degrades gracefully on HTTP failure', async () => {
+test('summarizeSermonWithTogether parses JSON summary (including fenced JSON), disables thinking, and degrades gracefully on HTTP failure', async () => {
   const longText = 'Dios es nuestro amparo y fortaleza en medio de la tribulación. '.repeat(6);
+  let sentBody = null;
   const okRes = await summarizeSermonWithTogether({
     apiKey: 'tgp_secret_test',
     fullText: longText,
     scriptures: ['Salmos 46:1'],
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                summary: 'Dios es refugio seguro en todo tiempo.',
-                keyPoints: ['Buscar a Dios primero', 'Confiar en Su protección'],
-                scriptures: ['Salmos 46:1', 'Isaías 41:10'],
-              }),
+    fetchImpl: async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content:
+                  '```json\n' +
+                  JSON.stringify({
+                    summary: 'Dios es refugio seguro en todo tiempo.',
+                    keyPoints: ['Buscar a Dios primero', 'Confiar en Su protección'],
+                    scriptures: ['Salmos 46:1', 'Isaías 41:10'],
+                  }) +
+                  '\n```',
+              },
             },
-          },
-        ],
-      }),
-    }),
+          ],
+        }),
+      };
+    },
   });
+  assert.equal(sentBody?.chat_template_kwargs?.enable_thinking, false);
   assert.equal(okRes.summary, 'Dios es refugio seguro en todo tiempo.');
   assert.deepEqual(okRes.keyPoints, ['Buscar a Dios primero', 'Confiar en Su protección']);
   assert.deepEqual(okRes.scriptures, ['Salmos 46:1', 'Isaías 41:10']);

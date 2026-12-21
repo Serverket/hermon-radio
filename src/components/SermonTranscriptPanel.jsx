@@ -5,6 +5,8 @@ import {
   BookIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CopyIcon,
   FullscreenModeIcon,
@@ -34,6 +36,19 @@ function formatCaracasDate(iso) {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+}
+
+function formatShortCaracasDate(iso) {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('es-VE', {
+      timeZone: 'America/Caracas',
+      day: 'numeric',
+      month: 'short',
     }).format(new Date(iso));
   } catch {
     return '';
@@ -254,28 +269,68 @@ export default function SermonTranscriptPanel({
         </div>
       </div>
 
-      {/* Optional History Selector (when reading past transcripts in modal) */}
-      {variant === 'modal' && history.length > 1 && onSelectHistoryId && !isLive && (
-        <div className="pt-2.5 flex items-center gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex-shrink-0">
-            Emisión:
-          </span>
-          <select
-            value={sermon.id}
-            onChange={(e) => onSelectHistoryId(e.target.value)}
-            aria-label="Seleccionar transcripción anterior"
-            className="flex-1 min-w-0 glass-inner px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
-          >
-            {history.map((item) => (
-              <option key={item.id} value={item.id}>
-                {[item.programName || 'Sermón Pastoral', formatCaracasDate(item.startedAt)]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {/* Effortless Horizontal Switcher (when multiple emissions exist in modal) */}
+      {variant === 'modal' && history.length > 1 && onSelectHistoryId && (() => {
+        const currentIdx = history.findIndex((item) => item.id === sermon.id);
+        const hasPrev = currentIdx > 0;
+        const hasNext = currentIdx >= 0 && currentIdx < history.length - 1;
+        const distinctPrograms = new Set(history.map((i) => i.programId || i.programName)).size;
+        return (
+          <div className="pt-2.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!hasPrev}
+              onClick={() => hasPrev && onSelectHistoryId(history[currentIdx - 1].id)}
+              title="Emisión más reciente"
+              aria-label="Emisión más reciente"
+              className="glass-pill w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 flex-shrink-0 disabled:opacity-35"
+            >
+              <ChevronLeftIcon className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              {history.map((item) => {
+                const selected = item.id === sermon.id;
+                const shortDate = formatShortCaracasDate(item.startedAt) || 'Emisión';
+                const label =
+                  item.status === 'live'
+                    ? 'En vivo'
+                    : distinctPrograms > 1 && item.programName
+                      ? `${item.programName} · ${shortDate}`
+                      : shortDate;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectHistoryId(item.id)}
+                    className={`px-3 py-1 rounded-xl text-xs font-extrabold whitespace-nowrap flex-shrink-0 transition-all inline-flex items-center gap-1.5 ${
+                      selected
+                        ? 'btn-opal-gold shadow-sm'
+                        : 'glass-pill text-slate-600 dark:text-slate-300 hover:scale-[1.02]'
+                    }`}
+                  >
+                    {item.status === 'live' && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    )}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              disabled={!hasNext}
+              onClick={() => hasNext && onSelectHistoryId(history[currentIdx + 1].id)}
+              title="Emisión anterior"
+              aria-label="Emisión anterior"
+              className="glass-pill w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 flex-shrink-0 disabled:opacity-35"
+            >
+              <ChevronRightIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Tabs: Transcripción | Resumen (when summary is ready) */}
       {hasSummary && (

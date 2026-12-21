@@ -1,5 +1,5 @@
 {
-  "version": "3.5.3",
-  "note": "Add automatic FFmpeg stream reconnect for live transcription",
-  "date": "2026-12-20T20:21:12.778Z"
+  "version": "3.5.4",
+  "note": "New Sermón Pastoral cover, dynamic schedule transcript switcher, and DeepSeek summary fix",
+  "date": "2026-12-21T00:29:16.549Z"
 }

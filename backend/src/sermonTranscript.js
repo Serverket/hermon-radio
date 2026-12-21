@@ -196,7 +196,8 @@ export async function summarizeSermonWithTogether({
     body: JSON.stringify({
       model,
       temperature: 0.2,
-      max_tokens: 550,
+      max_tokens: 1400,
+      chat_template_kwargs: { enable_thinking: false },
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: system },
@@ -206,14 +207,21 @@ export async function summarizeSermonWithTogether({
         },
       ],
     }),
-    signal: AbortSignal.timeout(35000),
+    signal: AbortSignal.timeout(45000),
   });
 
   if (!res.ok) return { summary: '', keyPoints: [], scriptures };
   const payload = await res.json();
-  const content = payload?.choices?.[0]?.message?.content || '';
+  const rawContent = String(payload?.choices?.[0]?.message?.content || '').trim();
+  const cleanedJson = rawContent
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const jsonStart = cleanedJson.indexOf('{');
+  const jsonEnd = cleanedJson.lastIndexOf('}');
+  const candidate = jsonStart >= 0 && jsonEnd > jsonStart ? cleanedJson.slice(jsonStart, jsonEnd + 1) : cleanedJson;
   try {
-    const parsed = JSON.parse(content);
+    const parsed = JSON.parse(candidate);
     const mergedScriptures = Array.from(
       new Set([
         ...scriptures,
