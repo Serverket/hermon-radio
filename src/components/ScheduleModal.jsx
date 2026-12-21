@@ -217,10 +217,12 @@ export default function ScheduleModal({
                     </>
                   ) : (
                     <>
-                      <TextIcon className="w-2.5 h-2.5" />
-                      {programTranscripts.length === 1
-                        ? 'Transcripción'
-                        : `${programTranscripts.length} transcripciones`}
+                      <TextIcon className="w-2.5 h-2.5 flex-shrink-0" />
+                      <span className="whitespace-nowrap">
+                        {programTranscripts.length === 1
+                          ? 'Transcripción'
+                          : `${programTranscripts.length} emisiones`}
+                      </span>
                     </>
                   )}
                 </span>
@@ -247,7 +249,7 @@ export default function ScheduleModal({
         data-aos-duration="350"
       >
         {/* Modal Header */}
-        <div className="px-5 sm:px-7 py-4 sm:py-5 border-b border-slate-200/70 dark:border-white/10 flex justify-between items-center gap-3">
+        <div className="flex-shrink-0 px-5 sm:px-7 py-4 sm:py-5 border-b border-slate-200/70 dark:border-white/10 flex justify-between items-center gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl pill-gold-soft flex items-center justify-center flex-shrink-0">
               <CalendarIcon />
@@ -285,7 +287,7 @@ export default function ScheduleModal({
         </div>
 
         {/* Desktop 7-Day Column Headers */}
-        <div className="hidden lg:grid lg:grid-cols-7 gap-3 px-6 py-3 bg-white/40 dark:bg-slate-900/35 border-b border-slate-200/60 dark:border-white/10 text-center text-sm font-extrabold text-slate-600 dark:text-slate-300">
+        <div className="flex-shrink-0 hidden lg:grid lg:grid-cols-7 gap-3 px-6 py-3 bg-white/40 dark:bg-slate-900/35 border-b border-slate-200/60 dark:border-white/10 text-center text-sm font-extrabold text-slate-600 dark:text-slate-300">
           {DAYS.map((day, index) => (
             <div
               key={day}
@@ -299,7 +301,7 @@ export default function ScheduleModal({
         </div>
 
         {/* Mobile/Tablet Day Selector Pills */}
-        <div className="lg:hidden flex items-center gap-1.5 px-4 py-3 overflow-x-auto no-scrollbar bg-white/35 dark:bg-slate-900/30 border-b border-slate-200/60 dark:border-white/10">
+        <div className="flex-shrink-0 lg:hidden flex items-center gap-1.5 px-4 py-3 overflow-x-auto no-scrollbar bg-white/35 dark:bg-slate-900/30 border-b border-slate-200/60 dark:border-white/10">
           {DAYS.map((day, index) => {
             const active = index === mobileDay;
             return (
@@ -344,7 +346,7 @@ export default function ScheduleModal({
         </div>
 
         {/* Fixed Details Panel at Bottom */}
-        <div className="border-t border-slate-200/70 dark:border-white/10 bg-white/55 dark:bg-slate-900/45 px-4 sm:px-7 py-3.5 sm:py-4 max-h-[44vh] sm:max-h-[34vh] overflow-y-auto">
+        <div className="flex-shrink-0 border-t border-slate-200/70 dark:border-white/10 bg-white/55 dark:bg-slate-900/45 px-4 sm:px-7 py-3.5 sm:py-4 max-h-[44vh] sm:max-h-[34vh] overflow-y-auto">
           {selectedProgram ? (
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4">
               {/* Desktop thumbnail (side-by-side); on mobile, rendered inline with header below */}

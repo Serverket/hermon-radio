@@ -1,5 +1,5 @@
 {
-  "version": "3.5.5",
-  "note": "Polish mobile responsiveness across schedule transcripts, reader modal, and recordings dock",
-  "date": "2026-12-21T00:44:29.696Z"
+  "version": "3.5.6",
+  "note": "Fix transcript citations flex overlap, mobile REC bar layout, Whisper prompt-echo guard, and shorten Sermón Pastoral description",
+  "date": "2026-12-21T01:29:25.984Z"
 }

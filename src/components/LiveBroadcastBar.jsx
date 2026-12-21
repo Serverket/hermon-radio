@@ -203,9 +203,9 @@ export default function LiveBroadcastBar({
         <div
           className={`${
             showStatusRow ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
-          } flex flex-wrap items-center justify-between gap-2`}
+          } flex flex-col sm:flex-row sm:items-center justify-between gap-2`}
         >
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-red-600/15 text-red-600 dark:text-red-400 border border-red-500/30 flex-shrink-0">
               <RecordDotIcon className="w-2.5 h-2.5 animate-pulse" />
               {activeRecording.status === 'processing' ? 'Guardando…' : `REC ${formatRecTimer(recElapsedSec)}`}
@@ -221,7 +221,7 @@ export default function LiveBroadcastBar({
             type="button"
             disabled={recordingBusy || activeRecording.status === 'processing'}
             onClick={onStopRecording}
-            className="px-2.5 py-1 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 disabled:opacity-50 flex-shrink-0"
+            className="w-full sm:w-auto justify-center px-2.5 py-1.5 sm:py-1 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50 flex-shrink-0"
           >
             <StopIcon className="w-3 h-3" />
             Detener grabación

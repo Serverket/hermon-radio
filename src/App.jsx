@@ -160,7 +160,7 @@ const imageSchedule = [
 
   // Sunday
   { day: 0, time: '07:00', duration: 120, image: '/programs/regular/Micasayyo.webp', name: 'Mi Casa y Yo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
-  { day: 0, time: '11:00', duration: 60, image: '/programs/regular/SermonPastoral.webp', name: 'Sermón Pastoral', header: 'Estás en sintonía de', footer: 'Palabra y enseñanza pastoral en vivo desde Iglesia Evangélica Hermón con el Pastor Nelgar Rondón · Transcripción en vivo disponible', conductor: 'Pastor Nelgar Rondón', programId: 'sermon-pastoral' },
+  { day: 0, time: '11:00', duration: 60, image: '/programs/regular/SermonPastoral.webp', name: 'Sermón Pastoral', header: 'Estás en sintonía de', footer: 'Enseñanza pastoral con el Pastor Nelgar Rondón.', conductor: 'Pastor Nelgar Rondón', programId: 'sermon-pastoral' },
   { day: 0, time: '15:00', duration: 60, image: '/programs/regular/ElClamordeMiPueblo.webp', name: 'El Clamor de Mi Pueblo', header: 'Estás en sintonía de', footer: '¡Comunícate con nosotros para patrocinarnos!' },
   { day: 0, time: '16:00', duration: 120, images: ['/programs/regular/seguidoresdecristo1.webp', '/programs/regular/seguidoresdecristo2.webp', '/programs/regular/seguidoresdecristo4.webp'], name: 'Seguidores de Cristo', header: 'Estás en sintonía de', footer: '¿Con qué limpiará el joven su camino? Con guardar tu palabra. - Salmos 119:9', programId: 'seguidores-de-cristo' },
 ];

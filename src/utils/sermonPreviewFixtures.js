@@ -8,8 +8,7 @@ export const SERMON_PROGRAM_PREVIEW = {
   image: '/programs/regular/SermonPastoral.webp',
   name: 'Sermón Pastoral',
   header: 'Estás en sintonía de',
-  footer:
-    'Palabra y enseñanza pastoral en vivo desde Iglesia Evangélica Hermón con el Pastor Nelgar Rondón · Transcripción en vivo disponible',
+  footer: 'Enseñanza pastoral con el Pastor Nelgar Rondón.',
   conductor: 'Pastor Nelgar Rondón',
   programId: 'sermon-pastoral',
 };

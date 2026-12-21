@@ -189,8 +189,8 @@ export default function RecordingsLibraryTab({
   return (
     <div className="space-y-3">
       {/* Compact Header: Action + Schedule Awareness + Storage Quota */}
-      <div className="glass-inner rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="glass-inner rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="min-w-0 flex-1 space-y-1">
           {active ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="relative flex h-2.5 w-2.5 flex-shrink-0">
@@ -212,7 +212,7 @@ export default function RecordingsLibraryTab({
               </span>
             </p>
           )}
-          <div className="flex items-center gap-2 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2 text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex-wrap">
             <span>Archivo interno · {formatBytes(storage.usedBytes)} / {storage.quotaGb} GB</span>
             <span className="w-16 h-1.5 rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden inline-block align-middle">
               <span
@@ -230,7 +230,7 @@ export default function RecordingsLibraryTab({
             type="button"
             disabled={busy || active.status === 'processing'}
             onClick={onStopRecording}
-            className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            className="w-full sm:w-auto justify-center px-3.5 py-2 sm:py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shadow-sm flex-shrink-0 disabled:opacity-50"
           >
             <StopIcon className="w-3 h-3" />
             Detener y Guardar
@@ -240,7 +240,7 @@ export default function RecordingsLibraryTab({
             type="button"
             disabled={busy}
             onClick={() => onStartRecording?.({ streamId: defaultStreamId })}
-            className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            className="w-full sm:w-auto justify-center px-3.5 py-2 sm:py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shadow-sm flex-shrink-0 disabled:opacity-50"
             title="Grabar el programa en curso (audio Icecast + video si hay cámara activa)"
           >
             <RecordDotIcon className="w-3 h-3" />

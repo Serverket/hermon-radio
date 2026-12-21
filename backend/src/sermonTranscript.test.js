@@ -4,6 +4,8 @@ import { seedProgramasDocument } from './programas.js';
 import {
   extractBibleReferences,
   cleanTranscriptChunk,
+  isNearDuplicateSegment,
+  parseVolumeDetectOutput,
   isSermonScheduleWindow,
   buildSermonFfmpegArgs,
   transcribeChunkWithTogether,
@@ -18,11 +20,64 @@ test('extractBibleReferences detects Spanish citations including numbered books 
   assert.deepEqual(refs, ['Juan 3:16', 'Salmos 23:1-4', '1 Corintios 13:4', 'Romanos 8:28']);
 });
 
-test('cleanTranscriptChunk strips Spanish Whisper silence hallucinations', () => {
+test('cleanTranscriptChunk strips Spanish Whisper silence hallucinations, punctuation-wrapped spam, prompt-echo, and non-Latin scripts', () => {
   assert.equal(cleanTranscriptChunk('Subtítulos realizados por la comunidad de Amara.org'), '');
   assert.equal(cleanTranscriptChunk('[Música]'), '');
+  assert.equal(cleanTranscriptChunk('¡Suscríbete!'), '');
+  assert.equal(cleanTranscriptChunk('¡Gracias por ver!'), '');
   assert.equal(cleanTranscriptChunk('amén amén amén amén amén amén'), '');
+  assert.equal(cleanTranscriptChunk('"Seguidores de Cristo" en Radio Hermón 95.3 FM. Biblia Reina-Valera 1960 мом.3'), '');
+  assert.equal(cleanTranscriptChunk('"Seguidores de Cristo" en Radio Hermón 95.3 FM. Biblia Reina-Valeraiosity'), '');
+  assert.equal(cleanTranscriptChunk('Biblia Reina-Valeraiplicity'), '');
   assert.equal(cleanTranscriptChunk('  La paz de Dios sobrepasa todo entendimiento.  '), 'La paz de Dios sobrepasa todo entendimiento.');
+});
+
+test('parseVolumeDetectOutput and isNearDuplicateSegment guard against silence and repetitive hallucination loops', () => {
+  const parsed = parseVolumeDetectOutput('[Parsed_volumedetect_0] mean_volume: -58.4 dB\nmax_volume: -39.1 dB');
+  assert.equal(parsed.meanDb, -58.4);
+  assert.equal(parsed.maxDb, -39.1);
+
+  const recent = [{ text: '"Seguidores de Cristo" en Radio Hermón 95.3 FM.' }];
+  assert.equal(isNearDuplicateSegment('"Seguidores de Cristo" en Radio Hermón 95.3 FM.', recent), true);
+  assert.equal(isNearDuplicateSegment('Seguidores de Cristo en Radio Hermon 95.3 FM', recent), true);
+  assert.equal(isNearDuplicateSegment('Abran sus Biblias en el libro de Romanos capítulo 8.', recent), false);
+});
+
+test('transcribeChunkWithTogether filters verbose_json segments by avg_logprob and compression_ratio', async () => {
+  const out = await transcribeChunkWithTogether({
+    apiKey: 'tgp_secret_test',
+    audioBuffer: Buffer.from('fake-mp3'),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        text: '¡Suscríbete! Esto es ruido garbled. La gracia de Dios es suficiente.',
+        segments: [
+          { id: 0, text: '¡Suscríbete!', avg_logprob: -0.44, compression_ratio: 0.63 },
+          { id: 1, text: 'Esto es ruido garbled.', avg_logprob: -1.45, compression_ratio: 1.1 },
+          { id: 2, text: 'Loop loop loop loop.', avg_logprob: -0.3, compression_ratio: 2.9 },
+          { id: 3, text: 'La gracia de Dios es suficiente.', avg_logprob: -0.25, compression_ratio: 1.2 },
+        ],
+      }),
+    }),
+  });
+  assert.equal(out, 'La gracia de Dios es suficiente.');
+});
+
+test('SermonTranscriptManager suppresses consecutive duplicate hallucination segments in appendSegment', async () => {
+  const manager = new SermonTranscriptManager({
+    togetherApiKey: 'tgp_test',
+    autoSchedule: false,
+    summarizeFn: async ({ scriptures }) => ({ summary: '', keyPoints: [], scriptures }),
+  });
+  await manager.start({ skipCapture: true, now: new Date('2026-12-20T20:00:00.000Z') });
+  const s1 = await manager.appendSegment('Los invitamos a continuar en sintonía de nuestra programación.', new Date('2026-12-20T20:01:00.000Z'));
+  const s2 = await manager.appendSegment('Los invitamos a continuar en sintonía de nuestra programación.', new Date('2026-12-20T20:01:20.000Z'));
+  const s3 = await manager.appendSegment('Ahora leamos Juan 3:16 todos juntos.', new Date('2026-12-20T20:01:40.000Z'));
+  assert.ok(s1);
+  assert.equal(s2, null);
+  assert.ok(s3);
+  assert.equal(manager.active.segments.length, 2);
 });
 
 test('isSermonScheduleWindow matches Sunday 11:00-12:00 America/Caracas', () => {

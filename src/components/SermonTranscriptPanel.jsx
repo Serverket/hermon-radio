@@ -78,6 +78,7 @@ export default function SermonTranscriptPanel({
   const [fontScale, setFontScale] = useState(1); // 0 | 1 | 2
   const [copied, setCopied] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [showAllCitations, setShowAllCitations] = useState(false);
   const scrollRef = useRef(null);
 
   const isLive = sermon?.status === 'live';
@@ -87,9 +88,10 @@ export default function SermonTranscriptPanel({
   const keyPoints = useMemo(() => (Array.isArray(sermon?.keyPoints) ? sermon.keyPoints : []), [sermon]);
   const hasSummary = Boolean(sermon?.summary?.trim() || keyPoints.length > 0);
 
-  // Reset to transcript tab when a new live sermon begins
+  // Reset view state when switching emission or starting live sermon
   useEffect(() => {
     if (isLive) setViewTab('transcript');
+    setShowAllCitations(false);
   }, [isLive, sermon?.id]);
 
   // Smooth auto-scroll when live segments arrive
@@ -175,7 +177,7 @@ export default function SermonTranscriptPanel({
       }`}
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200/70 dark:border-white/10">
+      <div className="flex-shrink-0 flex items-start justify-between gap-2 pb-3 border-b border-slate-200/70 dark:border-white/10">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-1.5 flex-wrap">
             {isLive ? (
@@ -276,7 +278,7 @@ export default function SermonTranscriptPanel({
         const hasNext = currentIdx >= 0 && currentIdx < history.length - 1;
         const distinctPrograms = new Set(history.map((i) => i.programId || i.programName)).size;
         return (
-          <div className="pt-2.5 flex items-center gap-1.5">
+          <div className="flex-shrink-0 pt-2.5 flex items-center gap-1.5">
             <button
               type="button"
               disabled={!hasPrev}
@@ -334,7 +336,7 @@ export default function SermonTranscriptPanel({
 
       {/* Tabs: Transcripción | Resumen (when summary is ready) */}
       {hasSummary && (
-        <div className="pt-2.5 flex items-center gap-1.5">
+        <div className="flex-shrink-0 pt-2.5 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setViewTab('transcript')}
@@ -356,44 +358,69 @@ export default function SermonTranscriptPanel({
         </div>
       )}
 
-      {/* Detected Clickable Bible Verses (single scrollable strip on mobile, wraps cleanly on desktop) */}
-      {scriptures.length > 0 && (
-        <div className="pt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex-shrink-0 mr-0.5">
-            Citas:
-          </span>
-          {scriptures.slice(0, variant === 'modal' ? 16 : 8).map((cite) => {
-            const clickable = Boolean(parseBibleCitationToSelection(cite) && onOpenBibleSelection);
-            return clickable ? (
+      {/* Detected Clickable Bible Verses (never shrinks; swipeable strip on mobile, tidy wrap on desktop) */}
+      {scriptures.length > 0 && (() => {
+        const defaultLimit = variant === 'modal' ? 8 : 5;
+        const maxLimit = variant === 'modal' ? 24 : 12;
+        const capped = scriptures.slice(0, maxLimit);
+        const visibleCitations = showAllCitations ? capped : capped.slice(0, defaultLimit);
+        const hiddenCount = capped.length - visibleCitations.length;
+        return (
+          <div className="flex-shrink-0 pt-2.5 pb-0.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex-shrink-0 mr-0.5">
+              Citas:
+            </span>
+            {visibleCitations.map((cite) => {
+              const clickable = Boolean(parseBibleCitationToSelection(cite) && onOpenBibleSelection);
+              return clickable ? (
+                <button
+                  key={cite}
+                  type="button"
+                  onClick={() => handleCitationClick(cite)}
+                  title={`Abrir ${cite} en Santa Biblia RVR1960`}
+                  className="pill-gold-soft px-2.5 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0 hover:scale-[1.03] transition-transform cursor-pointer"
+                >
+                  <BookIcon className="w-3 h-3 flex-shrink-0" />
+                  <span>{cite}</span>
+                </button>
+              ) : (
+                <span
+                  key={cite}
+                  className="pill-gold-soft px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0"
+                >
+                  <BookIcon className="w-3 h-3 flex-shrink-0" />
+                  <span>{cite}</span>
+                </span>
+              );
+            })}
+            {hiddenCount > 0 && (
               <button
-                key={cite}
                 type="button"
-                onClick={() => handleCitationClick(cite)}
-                title={`Abrir ${cite} en Santa Biblia RVR1960`}
-                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0 hover:scale-[1.03] transition-transform cursor-pointer"
+                onClick={() => setShowAllCitations(true)}
+                className="glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-extrabold text-slate-600 dark:text-slate-300 whitespace-nowrap flex-shrink-0 hover:scale-[1.03] transition-transform"
               >
-                <BookIcon className="w-3 h-3 flex-shrink-0" />
-                <span>{cite}</span>
+                +{hiddenCount} más
               </button>
-            ) : (
-              <span
-                key={cite}
-                className="pill-gold-soft px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap flex-shrink-0"
+            )}
+            {showAllCitations && capped.length > defaultLimit && (
+              <button
+                type="button"
+                onClick={() => setShowAllCitations(false)}
+                className="glass-pill px-2.5 py-0.5 rounded-full text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap flex-shrink-0"
               >
-                <BookIcon className="w-3 h-3 flex-shrink-0" />
-                <span>{cite}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
+                Ver menos
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Content Area */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={`mt-3 flex-1 min-h-0 overflow-y-auto glass-inner rounded-2xl p-3.5 sm:p-4 space-y-3 relative ${
-          variant === 'modal' ? 'min-h-[260px]' : 'max-h-[300px] lg:max-h-[410px]'
+        className={`mt-3 flex-1 min-h-0 overflow-y-auto overflow-x-hidden break-words glass-inner rounded-2xl p-3.5 sm:p-4 space-y-3 relative ${
+          variant === 'modal' ? '' : 'max-h-[300px] lg:max-h-[410px]'
         }`}
       >
         {viewTab === 'summary' && hasSummary ? (
@@ -498,7 +525,7 @@ export default function SermonTranscriptPanel({
       )}
 
       {/* Subtle Footer Note */}
-      <div className="pt-2.5 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+      <div className="flex-shrink-0 pt-2.5 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
         <span className="whitespace-nowrap">Radio Hermón 95.3 FM</span>
         <span className="whitespace-nowrap">Transcripción IA</span>
       </div>

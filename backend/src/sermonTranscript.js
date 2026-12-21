@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { currentProgram } from './programas.js';
+
+const execFileAsync = promisify(execFile);
 import {
   extractBibleReferences,
   extractBibleCitationsDetailed,
@@ -27,17 +30,26 @@ export const DEFAULT_MAX_HISTORY = 24;
 const CARACAS_TZ = 'America/Caracas';
 const DAY_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
+// Non-Latin scripts that never occur in Spanish broadcasts (Cyrillic, CJK, Arabic, Hebrew, Hangul)
+const NON_LATIN_SCRIPT_RE = /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+
 // Common Whisper hallucinations on music / silence in Spanish broadcasts
 const HALLUCINATION_PATTERNS = [
   /^subt[ií]tulos\s+(realizados|hechos|por|de)/i,
   /amara\.org/i,
   /^gracias por ver/i,
+  /^gracias por escuchar/i,
   /^suscr[ií]bete/i,
+  /^dale\s+like/i,
+  /^no\s+olvides\s+suscribirte/i,
   /^nos vemos en el pr[oó]ximo/i,
   /^\(?m[uú]sica\)?\.?$/i,
   /^\[m[uú]sica\]$/i,
   /^\(?aplausos\)?\.?$/i,
   /^\(?silencio\)?\.?$/i,
+  /^\(?risas\)?\.?$/i,
+  /^biblia\s+reina[\s-]?valera/i,
+  /valerai(?:osity|plicity|lity|tion)/i,
   /^\.+$/,
 ];
 
@@ -47,13 +59,98 @@ export function cleanTranscriptChunk(rawText = '') {
     .replace(/\[(?:m[uú]sica|aplausos|risas|silencio)\]/gi, '')
     .trim();
   if (!cleaned || cleaned.length < 3) return '';
+  if (NON_LATIN_SCRIPT_RE.test(cleaned)) return '';
+
+  // Strip leading/trailing punctuation/quotes so "¡Suscríbete!" or "«Música»" are caught reliably
+  const core = cleaned
+    .replace(/^[¡¿"'«»()[\].,;:!?\-—–\s]+/, '')
+    .replace(/[¡¿"'«»()[\].,;:!?\-—–\s]+$/, '')
+    .trim();
+  if (!core || core.length < 3) return '';
+
   for (const re of HALLUCINATION_PATTERNS) {
-    if (re.test(cleaned)) return '';
+    if (re.test(cleaned) || re.test(core)) return '';
   }
-  // Drop degenerate single-word repetition ("amén amén amén amén amén amén")
-  const words = cleaned.toLowerCase().split(/\s+/);
+
+  // Drop degenerate single/two-word repetition ("amén amén amén amén amén amén")
+  const words = core.toLowerCase().split(/\s+/);
   if (words.length >= 6 && new Set(words).size <= 2) return '';
+
+  // Drop repeating short phrase loops within a single chunk (e.g. same 3-word phrase x3+)
+  if (words.length >= 9) {
+    for (let n = 2; n <= 5; n += 1) {
+      const counts = new Map();
+      for (let i = 0; i <= words.length - n; i += n) {
+        const gram = words.slice(i, i + n).join(' ');
+        const next = (counts.get(gram) || 0) + 1;
+        counts.set(gram, next);
+        if (next >= 3 && next * n >= words.length * 0.6) return '';
+      }
+    }
+  }
+
   return cleaned;
+}
+
+function normalizeForDupCompare(text = '') {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isNearDuplicateSegment(candidateText, recentSegments = []) {
+  const candNorm = normalizeForDupCompare(candidateText);
+  if (!candNorm) return true;
+  const candTokens = new Set(candNorm.split(' ').filter(Boolean));
+  const tail = Array.isArray(recentSegments) ? recentSegments.slice(-2) : [];
+
+  for (const seg of tail) {
+    const prevNorm = normalizeForDupCompare(typeof seg === 'string' ? seg : seg?.text || '');
+    if (!prevNorm) continue;
+    if (candNorm === prevNorm) return true;
+    const prevTokens = new Set(prevNorm.split(' ').filter(Boolean));
+    if (candTokens.size >= 3 && prevTokens.size >= 3) {
+      let inter = 0;
+      for (const tok of candTokens) {
+        if (prevTokens.has(tok)) inter += 1;
+      }
+      const union = new Set([...candTokens, ...prevTokens]).size;
+      if (union > 0 && inter / union >= 0.85) return true;
+    }
+  }
+  return false;
+}
+
+export function parseVolumeDetectOutput(stderrText = '') {
+  const meanMatch = String(stderrText || '').match(/mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
+  const maxMatch = String(stderrText || '').match(/max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
+  return {
+    meanDb: meanMatch ? Number(meanMatch[1]) : null,
+    maxDb: maxMatch ? Number(maxMatch[1]) : null,
+  };
+}
+
+export async function isAudioChunkSilent(
+  filePath,
+  { meanThresholdDb = -44, maxThresholdDb = -30, execFileFn = execFileAsync } = {}
+) {
+  try {
+    const { stderr } = await execFileFn(
+      'ffmpeg',
+      ['-hide_banner', '-nostats', '-i', filePath, '-af', 'volumedetect', '-f', 'null', '-'],
+      { timeout: 8000 }
+    );
+    const { meanDb, maxDb } = parseVolumeDetectOutput(stderr);
+    if (meanDb !== null && meanDb < meanThresholdDb) return true;
+    if (maxDb !== null && maxDb < maxThresholdDb) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function getCaracasParts(date = new Date()) {
@@ -139,9 +236,9 @@ export async function transcribeChunkWithTogether({
   form.append('file', new Blob([audioBuffer], { type: 'audio/mpeg' }), filename);
   form.append('model', model);
   form.append('language', 'es');
-  form.append('response_format', 'json');
+  form.append('response_format', 'verbose_json');
   form.append('temperature', '0');
-  if (prompt) form.append('prompt', String(prompt).slice(0, 420));
+  if (prompt) form.append('prompt', String(prompt).slice(0, 220));
 
   const res = await fetchImpl(`${String(apiBase).replace(/\/$/, '')}/audio/transcriptions`, {
     method: 'POST',
@@ -158,6 +255,18 @@ export async function transcribeChunkWithTogether({
     throw new Error(`Together Whisper HTTP ${res.status}: ${errText.slice(0, 180)}`);
   }
   const data = await res.json();
+  if (Array.isArray(data?.segments) && data.segments.length > 0) {
+    const accepted = data.segments
+      .filter((seg) => {
+        if (typeof seg?.avg_logprob === 'number' && seg.avg_logprob < -1.0) return false;
+        if (typeof seg?.compression_ratio === 'number' && seg.compression_ratio > 2.4) return false;
+        if (typeof seg?.no_speech_prob === 'number' && seg.no_speech_prob > 0.75) return false;
+        return Boolean(seg?.text && String(seg.text).trim());
+      })
+      .map((seg) => cleanTranscriptChunk(seg.text))
+      .filter(Boolean);
+    return cleanTranscriptChunk(accepted.join(' '));
+  }
   return cleanTranscriptChunk(data?.text || '');
 }
 
@@ -288,6 +397,7 @@ export class SermonTranscriptManager {
     onChange = null,
     transcribeFn = transcribeChunkWithTogether,
     summarizeFn = summarizeSermonWithTogether,
+    silenceCheckFn = isAudioChunkSilent,
     spawnImpl = spawn,
     reconnectDelayMs = 8000,
   } = {}) {
@@ -311,6 +421,7 @@ export class SermonTranscriptManager {
     this.onChange = onChange;
     this.transcribeFn = transcribeFn;
     this.summarizeFn = summarizeFn;
+    this.silenceCheckFn = typeof silenceCheckFn === 'function' ? silenceCheckFn : null;
     this.spawnImpl = spawnImpl;
     this.reconnectDelayMs = Math.max(50, Number(reconnectDelayMs) || 8000);
 
@@ -659,31 +770,27 @@ export class SermonTranscriptManager {
   async processChunkFile(fullPath, filename) {
     if (!this.active) return;
     let buf;
+    let silent = false;
     try {
       buf = await fs.readFile(fullPath);
+      if (buf && buf.length >= 6000 && this.silenceCheckFn) {
+        silent = await this.silenceCheckFn(fullPath).catch(() => false);
+      }
       await fs.unlink(fullPath).catch(() => {});
     } catch {
       return;
     }
-    // Skip tiny/empty chunks (< 6 KB is < ~1.5s of 32 kbps MP3)
-    if (!buf || buf.length < 6000) return;
+    // Skip tiny/empty chunks (< 6 KB is < ~1.5s of 32 kbps MP3) or local silence
+    if (!buf || buf.length < 6000 || silent) return;
 
-    const prevTail = this.active.fullText.slice(-180);
-    const speakerHint = this.active.preacher ? `, ${this.active.preacher}` : '';
-    const prompt = [
-      `Programa cristiano "${this.active.programName || DEFAULT_SERMON_PROGRAM_NAME}" en Radio Hermón 95.3 FM${speakerHint}. Biblia Reina-Valera 1960 (ej. Juan 3:16, Salmos 23:1-4, 1 Corintios 13:4).`,
-      prevTail,
-    ]
-      .filter(Boolean)
-      .join(' ');
-
+    // Deliberately omit prompt & previous-chunk tail to prevent Whisper prompt-echo hallucination loops on music/pauses
     const text = await this.transcribeFn({
       apiKey: this.togetherApiKey,
       apiBase: this.togetherApiBase,
       model: this.whisperModel,
       audioBuffer: buf,
       filename,
-      prompt,
+      prompt: '',
     });
     if (!text) return;
     await this.appendSegment(text);
@@ -693,6 +800,7 @@ export class SermonTranscriptManager {
     if (!this.active) return null;
     const cleaned = cleanTranscriptChunk(text);
     if (!cleaned) return null;
+    if (isNearDuplicateSegment(cleaned, this.active.segments)) return null;
     const startedMs = new Date(this.active.startedAt).getTime();
     const elapsedSec = Math.max(0, Math.round((timestamp.getTime() - startedMs) / 1000));
     // Reuse recent Bible book/chapter context across consecutive chunks (up to 5 minutes)

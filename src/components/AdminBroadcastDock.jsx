@@ -615,7 +615,7 @@ const AdminBroadcastDock = ({
           className={`glass-inner p-1 rounded-2xl max-w-full ${
             isVertical
               ? 'grid grid-cols-2 gap-1'
-              : 'flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap'
+              : 'flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible'
           }`}
         >
           {SOURCE_OPTIONS.map((opt) => {
