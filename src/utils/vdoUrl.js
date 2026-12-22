@@ -111,6 +111,15 @@ export function resolveVdoPair(customInput = '') {
   const withProtocol = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
   try {
     const u = new URL(withProtocol);
+    const watchMatch = u.pathname.match(/^\/watch\/([a-zA-Z0-9_-]+)\/?$/);
+    if (watchMatch?.[1]) {
+      return {
+        pushUrl: DEFAULT_VDO_PUSH.replace('push=radiohermon_live', `push=${encodeURIComponent(watchMatch[1])}`),
+        viewUrl: u.toString(),
+        streamId: watchMatch[1],
+        isCustomViewOnly: false,
+      };
+    }
     if (u.hostname.includes('vdo.ninja') || u.hostname.includes('obs.ninja')) {
       const pushId = u.searchParams.get('push');
       const viewId = u.searchParams.get('view');
@@ -171,6 +180,24 @@ export function withWhipMirror(pushUrl, whipPublishBase = '', streamId = '') {
 }
 
 /**
+ * Derives the public read-only MediaMTX WHEP viewer URL (`/watch/<streamId>/`)
+ * corresponding to an authenticated WHIP publish base (`https://<host>/whip/<key>`).
+ * Because VDO.ninja `&whipout=` routes exclusively to WHIP (bypassing P2P `?view=`),
+ * listeners must watch through the MediaMTX WHEP viewer whenever WHIP publishing is active.
+ */
+export function resolveWhipViewerUrl(whipPublishBase = '', streamId = '') {
+  const cleanBase = String(whipPublishBase || '').trim();
+  const cleanId = String(streamId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanBase || !cleanId) return '';
+  try {
+    const u = new URL(/^https?:\/\//i.test(cleanBase) ? cleanBase : `https://${cleanBase}`);
+    return `${u.origin}/watch/${encodeURIComponent(cleanId)}/?muted=1&autoplay=1&playsinline=1`;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Human-readable short summary of what is currently configured/live on an overlay state.
  */
 export function getOverlayDisplayLabel(overlay) {
@@ -180,7 +207,8 @@ export function getOverlayDisplayLabel(overlay) {
     const clean = extractIframeSrc(overlay.url);
     try {
       const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
-      const id = u.searchParams.get('view') || u.searchParams.get('push') || u.searchParams.get('room');
+      const watchMatch = u.pathname.match(/^\/watch\/([a-zA-Z0-9_-]+)\/?$/);
+      const id = watchMatch?.[1] || u.searchParams.get('view') || u.searchParams.get('push') || u.searchParams.get('room');
       if (id) return `Video en vivo · ${id}`;
     } catch {
       // Fallback below

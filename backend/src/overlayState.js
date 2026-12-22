@@ -145,7 +145,9 @@ export function deriveSourceLabel(source) {
   if (type === 'vdoninja') {
     try {
       const u = new URL(cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanUrl}`);
-      const streamId = u.searchParams.get('view') || u.searchParams.get('push') || u.searchParams.get('room');
+      const watchMatch = u.pathname.match(/^\/watch\/([a-zA-Z0-9_-]+)\/?$/);
+      const streamId =
+        watchMatch?.[1] || u.searchParams.get('view') || u.searchParams.get('push') || u.searchParams.get('room');
       if (streamId) return `En Vivo · ${streamId}`;
     } catch {
       // Fallback below

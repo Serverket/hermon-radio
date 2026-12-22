@@ -27,6 +27,7 @@ import {
   isSameVdoStream,
   isVideoOverlayType,
   resolveVdoPair,
+  resolveWhipViewerUrl,
   withWhipMirror,
 } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
@@ -473,7 +474,12 @@ const AdminBroadcastDock = ({
   };
 
   const publishVdoLive = async ({ withRecording = false, visible = true } = {}) => {
-    if (customVdoLink.trim() && !isSafeMediaUrl(vdoPair.viewUrl)) {
+    const whipViewerUrl =
+      !vdoPair.isCustomViewOnly && recordingSnapshot?.whipPublishBase
+        ? resolveWhipViewerUrl(recordingSnapshot.whipPublishBase, vdoPair.streamId)
+        : '';
+    const effectiveViewUrl = whipViewerUrl || vdoPair.viewUrl;
+    if (customVdoLink.trim() && !isSafeMediaUrl(effectiveViewUrl)) {
       onNotify?.('Ingresa un enlace válido de VDO.ninja', 'error');
       return;
     }
@@ -481,7 +487,7 @@ const AdminBroadcastDock = ({
       'publish_media',
       {
         type: 'vdoninja',
-        url: vdoPair.viewUrl,
+        url: effectiveViewUrl,
         position: draftOverlay.position,
         visible,
       },

@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.8",
-    "note": "Remove duplicate REC control bar when Grabaciones tab or camera HUD is active"
+    "version": "3.5.9",
+    "note": "Route live WHIP broadcasts to public MediaMTX WHEP viewer (/watch/) for reliable HD playback"
   },
   "history": [
+    {
+      "version": "3.5.8",
+      "note": "Remove duplicate REC control bar when Grabaciones tab or camera HUD is active"
+    },
     {
       "version": "3.5.7",
       "note": "PWA Upgrade v2 compliance: responsive UpdateBanner on 320px+, iOS anti-zoom, Dynamic Island safe-area, boot continuity, and SSE-safe SW caching"

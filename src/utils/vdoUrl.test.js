@@ -9,6 +9,7 @@ import {
   isSafeMediaUrl,
   isSameVdoStream,
   resolveVdoPair,
+  resolveWhipViewerUrl,
   withWhipMirror,
 } from './vdoUrl.js';
 
@@ -56,7 +57,7 @@ test('isSafeMediaUrl allows https, http, relative paths, and data:image while re
   assert.equal(isSafeMediaUrl('   '), false);
 });
 
-test('withWhipMirror appends parallel MediaMTX WHIP target without breaking P2P push URL', () => {
+test('withWhipMirror appends MediaMTX WHIP target and resolveWhipViewerUrl derives public /watch/ WHEP viewer', () => {
   const base = 'https://hermon-radio.duckdns.org/whip/secretkey';
   const mirrored = withWhipMirror(DEFAULT_VDO_PUSH, base, 'radiohermon_live');
   const parsed = new URL(mirrored);
@@ -64,4 +65,10 @@ test('withWhipMirror appends parallel MediaMTX WHIP target without breaking P2P 
   assert.equal(parsed.searchParams.get('whipout'), `${base}/radiohermon_live/whip`);
   assert.equal(withWhipMirror(DEFAULT_VDO_PUSH, '', 'radiohermon_live'), DEFAULT_VDO_PUSH);
   assert.equal(withWhipMirror('https://example.com/cam', base, 'radiohermon_live'), 'https://example.com/cam');
+
+  const viewer = resolveWhipViewerUrl(base, 'radiohermon_live');
+  assert.equal(viewer, 'https://hermon-radio.duckdns.org/watch/radiohermon_live/?muted=1&autoplay=1&playsinline=1');
+  assert.equal(isSameVdoStream(viewer, DEFAULT_VDO_VIEW), true);
+  assert.equal(getOverlayDisplayLabel({ type: 'vdoninja', url: viewer }), 'Video en vivo · radiohermon_live');
+  assert.equal(resolveWhipViewerUrl('', 'radiohermon_live'), '');
 });
