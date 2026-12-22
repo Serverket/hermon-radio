@@ -1,7 +1,7 @@
 {
   "name": "hermon-radio",
   "private": true,
-  "version": "3.5.9",
+  "version": "3.5.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,8 @@
     "build:bun": "bunx vite build",
     "preview:bun": "bunx vite preview",
     "release": "bun run scripts/release.js",
-    "test": "npm --prefix backend test && node --test src/utils/*.test.js"
+    "test": "npm --prefix backend test && node --test src/utils/*.test.js",
+    "test:video-live": "node scripts/verify-live-video.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",

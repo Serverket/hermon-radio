@@ -107,9 +107,27 @@ export function normalizeMediaUrl(type, rawUrl) {
   if (type === 'vdoninja') {
     try {
       const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
+      // Never persist or expose authenticated `/whip/<key>/<streamId>/whip` publish URLs to listeners.
+      const whipPathMatch = u.pathname.match(/^\/whip\/[^/]+\/([a-zA-Z0-9_-]+)(?:\/whip)?\/?$/);
+      if (whipPathMatch?.[1]) {
+        return `${u.origin}/watch/${encodeURIComponent(whipPathMatch[1])}/?muted=1&autoplay=1&playsinline=1`;
+      }
       if (u.hostname.includes('vdo.ninja') || u.hostname.includes('obs.ninja')) {
         const pushId = u.searchParams.get('push');
         const viewId = u.searchParams.get('view');
+        const whipout = u.searchParams.get('whipout');
+        if (whipout) {
+          try {
+            const whipUrl = new URL(whipout);
+            const whipStream =
+              whipUrl.pathname.match(/\/([a-zA-Z0-9_-]+)\/whip\/?$/)?.[1] || pushId || viewId;
+            if (whipStream) {
+              return `${whipUrl.origin}/watch/${encodeURIComponent(whipStream)}/?muted=1&autoplay=1&playsinline=1`;
+            }
+          } catch {
+            // Fall back to standard VDO normalization below
+          }
+        }
         if (pushId && !viewId) {
           const viewer = new URL(`${u.origin}${u.pathname}`);
           viewer.searchParams.set('view', pushId);
@@ -132,7 +150,14 @@ export function detectTypeFromUrl(type, url) {
   const safeType = ALLOWED_TYPES.includes(type) ? type : 'image';
   if (safeType === 'text') return 'text';
   const clean = normalizeUrl(url);
-  if (clean.includes('vdo.ninja') || clean.includes('obs.ninja')) return 'vdoninja';
+  if (
+    clean.includes('vdo.ninja') ||
+    clean.includes('obs.ninja') ||
+    /\/watch\/[a-zA-Z0-9_-]+\/?(?:\?|$)/.test(clean) ||
+    /\/whip\/[^/]+\/[a-zA-Z0-9_-]+(?:\/whip)?\/?(?:\?|$)/.test(clean)
+  ) {
+    return 'vdoninja';
+  }
   if (clean.includes('youtube.com') || clean.includes('youtu.be') || clean.includes('youtube-nocookie.com')) return 'youtube';
   return safeType;
 }

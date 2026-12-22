@@ -1,5 +1,5 @@
 {
-  "version": "3.5.9",
-  "note": "Route live WHIP broadcasts to public MediaMTX WHEP viewer (/watch/) for reliable HD playback",
-  "date": "2026-12-22T15:02:09.505Z"
+  "version": "3.5.10",
+  "note": "Add WHIP/WHEP video pipeline regression tests, Nginx contract validator, and live HTTPS check",
+  "date": "2026-12-22T15:25:46.828Z"
 }

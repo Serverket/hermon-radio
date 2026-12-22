@@ -159,8 +159,10 @@ export function resolveVdoPair(customInput = '') {
 }
 
 /**
- * Appends a parallel MediaMTX WHIP mirror (`&whipout=...`) to a VDO.ninja push URL
- * without altering standard P2P `?push` / `?view` streaming for listeners.
+ * Appends a MediaMTX WHIP target (`&whipout=...`) to a VDO.ninja push URL.
+ * NOTE: VDO.ninja switches into WHIP broadcast mode when `&whipout=` is present
+ * and stops serving the standard P2P `?view=` room; always pair it with
+ * `resolveWhipViewerUrl` (or `resolveLiveBroadcastPair`) for listeners.
  */
 export function withWhipMirror(pushUrl, whipPublishBase = '', streamId = '') {
   const cleanPush = extractIframeSrc(pushUrl);
@@ -195,6 +197,35 @@ export function resolveWhipViewerUrl(whipPublishBase = '', streamId = '') {
   } catch {
     return '';
   }
+}
+
+/**
+ * Single source of truth for pairing the studio camera publisher URL (`pushUrl`)
+ * with the public listener viewer URL (`viewUrl`).
+ * Guarantees that whenever WHIP publishing (`&whipout=`) is attached to the camera,
+ * listeners are routed to the public read-only `/watch/<streamId>/` WHEP viewer
+ * instead of an empty VDO.ninja P2P `?view=` room — and never leaks the WHIP key.
+ */
+export function resolveLiveBroadcastPair(customInput = '', whipPublishBase = '') {
+  const basePair = resolveVdoPair(customInput);
+  const canUseWhip = Boolean(!basePair.isCustomViewOnly && String(whipPublishBase || '').trim() && basePair.streamId);
+  if (!canUseWhip) {
+    return {
+      ...basePair,
+      usesWhip: false,
+    };
+  }
+
+  const pushUrl = withWhipMirror(basePair.pushUrl, whipPublishBase, basePair.streamId);
+  const whipAttached = pushUrl.includes('whipout=');
+  const whipViewerUrl = whipAttached ? resolveWhipViewerUrl(whipPublishBase, basePair.streamId) : '';
+
+  return {
+    ...basePair,
+    pushUrl,
+    viewUrl: whipViewerUrl || basePair.viewUrl,
+    usesWhip: Boolean(whipAttached && whipViewerUrl),
+  };
 }
 
 /**

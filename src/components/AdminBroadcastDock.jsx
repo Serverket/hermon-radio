@@ -26,9 +26,7 @@ import {
   isSafeMediaUrl,
   isSameVdoStream,
   isVideoOverlayType,
-  resolveVdoPair,
-  resolveWhipViewerUrl,
-  withWhipMirror,
+  resolveLiveBroadcastPair,
 } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 import LiveBroadcastBar from './LiveBroadcastBar';
@@ -292,8 +290,7 @@ const AdminBroadcastDock = ({
     }
     setLockedCameraPushUrl((prev) => {
       if (prev) return prev;
-      const pair = resolveVdoPair(customVdoLink);
-      return withWhipMirror(pair.pushUrl, recordingSnapshot?.whipPublishBase, pair.streamId);
+      return resolveLiveBroadcastPair(customVdoLink, recordingSnapshot?.whipPublishBase).pushUrl;
     });
   }, [cameraTabOpen, customVdoLink, recordingSnapshot?.whipPublishBase]);
 
@@ -423,7 +420,7 @@ const AdminBroadcastDock = ({
   const isVertical = edge === 'left' || edge === 'right';
   const isVerticalRail = isVertical && adminMinimized;
   const { baseClass, style: containerPosStyle } = getEdgeContainerLayout(edge);
-  const vdoPair = resolveVdoPair(customVdoLink);
+  const vdoPair = resolveLiveBroadcastPair(customVdoLink, recordingSnapshot?.whipPublishBase);
   const hasLiveContent = Boolean(
     liveOverlay?.type === 'text' ? liveOverlay?.text?.trim() : liveOverlay?.url?.trim()
   );
@@ -474,11 +471,7 @@ const AdminBroadcastDock = ({
   };
 
   const publishVdoLive = async ({ withRecording = false, visible = true } = {}) => {
-    const whipViewerUrl =
-      !vdoPair.isCustomViewOnly && recordingSnapshot?.whipPublishBase
-        ? resolveWhipViewerUrl(recordingSnapshot.whipPublishBase, vdoPair.streamId)
-        : '';
-    const effectiveViewUrl = whipViewerUrl || vdoPair.viewUrl;
+    const effectiveViewUrl = vdoPair.viewUrl;
     if (customVdoLink.trim() && !isSafeMediaUrl(effectiveViewUrl)) {
       onNotify?.('Ingresa un enlace válido de VDO.ninja', 'error');
       return;
@@ -862,9 +855,7 @@ const AdminBroadcastDock = ({
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
-                      const targetPushUrl =
-                        lockedCameraPushUrl ||
-                        withWhipMirror(vdoPair.pushUrl, recordingSnapshot?.whipPublishBase, vdoPair.streamId);
+                      const targetPushUrl = lockedCameraPushUrl || vdoPair.pushUrl;
                       const win = window.open(targetPushUrl, '_blank');
                       if (!win) {
                         onNotify?.('El navegador bloqueó la ventana emergente. Permite pop-ups para delegar la cámara.', 'error');
@@ -890,10 +881,7 @@ const AdminBroadcastDock = ({
                 </div>
               ) : (
                 <iframe
-                  src={
-                    lockedCameraPushUrl ||
-                    withWhipMirror(vdoPair.pushUrl, recordingSnapshot?.whipPublishBase, vdoPair.streamId)
-                  }
+                  src={lockedCameraPushUrl || vdoPair.pushUrl}
                   allow="camera; microphone; autoplay; fullscreen"
                   className="w-full h-full object-cover border-none"
                   title="VDO.ninja Camera Preview"

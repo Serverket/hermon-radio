@@ -8,6 +8,7 @@ import {
   getOverlayDisplayLabel,
   isSafeMediaUrl,
   isSameVdoStream,
+  resolveLiveBroadcastPair,
   resolveVdoPair,
   resolveWhipViewerUrl,
   withWhipMirror,
@@ -71,4 +72,45 @@ test('withWhipMirror appends MediaMTX WHIP target and resolveWhipViewerUrl deriv
   assert.equal(isSameVdoStream(viewer, DEFAULT_VDO_VIEW), true);
   assert.equal(getOverlayDisplayLabel({ type: 'vdoninja', url: viewer }), 'Video en vivo · radiohermon_live');
   assert.equal(resolveWhipViewerUrl('', 'radiohermon_live'), '');
+});
+
+test('resolveLiveBroadcastPair guarantees WHIP push is ALWAYS paired with /watch/ viewer and never empty P2P ?view=', () => {
+  const SECRET = 'secret_whip_token_123';
+  const base = `https://hermon-radio.duckdns.org/whip/${SECRET}`;
+
+  // 1. Default studio broadcast with WHIP enabled -> push has &whipout= AND listeners get /watch/ (never vdo.ninja/?view= or secret)
+  const defaultWhip = resolveLiveBroadcastPair('', base);
+  assert.equal(defaultWhip.usesWhip, true);
+  assert.equal(defaultWhip.streamId, 'radiohermon_live');
+  assert.equal(new URL(defaultWhip.pushUrl).searchParams.get('whipout'), `${base}/radiohermon_live/whip`);
+  assert.equal(
+    defaultWhip.viewUrl,
+    'https://hermon-radio.duckdns.org/watch/radiohermon_live/?muted=1&autoplay=1&playsinline=1'
+  );
+  assert.equal(defaultWhip.viewUrl.includes('vdo.ninja'), false);
+  assert.equal(defaultWhip.viewUrl.includes(SECRET), false);
+  assert.equal(defaultWhip.viewUrl.includes('/whip/'), false);
+
+  // 2. Custom VDO push link with WHIP enabled -> both push and viewer follow custom streamId via WHIP/WHEP
+  const customPush = resolveLiveBroadcastPair('https://vdo.ninja/?webcam&push=culto_especial&muted', base);
+  assert.equal(customPush.usesWhip, true);
+  assert.equal(customPush.streamId, 'culto_especial');
+  assert.equal(new URL(customPush.pushUrl).searchParams.get('whipout'), `${base}/culto_especial/whip`);
+  assert.equal(
+    customPush.viewUrl,
+    'https://hermon-radio.duckdns.org/watch/culto_especial/?muted=1&autoplay=1&playsinline=1'
+  );
+  assert.equal(isSameVdoStream(customPush.viewUrl, 'https://vdo.ninja/?view=culto_especial'), true);
+
+  // 3. Without WHIP configured -> classic P2P VDO.ninja push + ?view= fallback (no whipout attached)
+  const fallbackP2P = resolveLiveBroadcastPair('', '');
+  assert.equal(fallbackP2P.usesWhip, false);
+  assert.equal(fallbackP2P.pushUrl.includes('whipout='), false);
+  assert.equal(fallbackP2P.viewUrl, DEFAULT_VDO_VIEW);
+
+  // 4. Custom external view-only link (guest camera) -> keep external ?view= untouched even when WHIP is configured
+  const externalGuest = resolveLiveBroadcastPair('https://vdo.ninja/?view=invitado_remoto', base);
+  assert.equal(externalGuest.isCustomViewOnly, true);
+  assert.equal(externalGuest.usesWhip, false);
+  assert.equal(externalGuest.viewUrl, 'https://vdo.ninja/?view=invitado_remoto&autoplay=1');
 });

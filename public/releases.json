@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.5.9",
-    "note": "Route live WHIP broadcasts to public MediaMTX WHEP viewer (/watch/) for reliable HD playback"
+    "version": "3.5.10",
+    "note": "Add WHIP/WHEP video pipeline regression tests, Nginx contract validator, and live HTTPS check"
   },
   "history": [
+    {
+      "version": "3.5.9",
+      "note": "Route live WHIP broadcasts to public MediaMTX WHEP viewer (/watch/) for reliable HD playback"
+    },
     {
       "version": "3.5.8",
       "note": "Remove duplicate REC control bar when Grabaciones tab or camera HUD is active"

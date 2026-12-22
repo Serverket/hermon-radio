@@ -336,3 +336,54 @@ test('hydrateOverlayState never hydrates corrupt empty rows as visible and legac
   assert.equal(state.visible, false);
   assert.equal(state.text, '');
 });
+
+test('WHIP/WHEP live broadcasts use /watch/<stream>/ viewer and NEVER leak WHIP keys or fall back to empty P2P ?view=', () => {
+  const WATCH_URL = 'https://hermon-radio.duckdns.org/watch/radiohermon_live/?muted=1&autoplay=1&playsinline=1';
+  const SECRET = 'super_secret_whip_key_999';
+  let state = createDefaultOverlayState();
+
+  // 1. Publishing /watch/<stream>/ preserves viewer URL, labels cleanly, and survives captions + DB hydration
+  state = applyOverlayAction(state, 'publish_media', { type: 'image', url: WATCH_URL }, 'studio-pc');
+  assert.equal(state.type, 'vdoninja');
+  assert.equal(state.url, WATCH_URL);
+  assert.equal(state.recentSources[0].label, 'En Vivo · radiohermon_live');
+
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'over_video', title: 'bible:Salmos 133:1', text: 'Salmos 133:1 (RVR1960)\n¡Mirad cuán bueno...' },
+    'operator-2'
+  );
+  assert.equal(state.url, WATCH_URL);
+  assert.equal(state.caption.visible, true);
+
+  const hydrated = hydrateOverlayState({
+    ...state,
+    bg_color: state.bgColor,
+    text_color: state.textColor,
+    state_meta: extractStateMeta(state),
+  });
+  assert.equal(hydrated.url, WATCH_URL);
+  assert.equal(hydrated.type, 'vdoninja');
+
+  // 2. Submitting a VDO push URL that already includes &whipout= MUST convert to /watch/<stream>/ (never ?view= and never leak key)
+  const whipPushUrl = `https://vdo.ninja/?webcam&push=culto_especial&whipout=${encodeURIComponent(
+    `https://hermon-radio.duckdns.org/whip/${SECRET}/culto_especial/whip`
+  )}`;
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: whipPushUrl }, 'studio-pc');
+  assert.equal(state.url, 'https://hermon-radio.duckdns.org/watch/culto_especial/?muted=1&autoplay=1&playsinline=1');
+  assert.equal(state.url.includes(SECRET), false);
+  assert.equal(state.url.includes('/whip/'), false);
+  assert.equal(state.recentSources[0].label, 'En Vivo · culto_especial');
+
+  // 3. Accidentally submitting a raw /whip/<secret>/<stream>/whip publish endpoint MUST sanitize to /watch/<stream>/
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'vdoninja', url: `https://hermon-radio.duckdns.org/whip/${SECRET}/radiohermon_live/whip` },
+    'studio-pc'
+  );
+  assert.equal(state.url, WATCH_URL);
+  assert.equal(state.url.includes(SECRET), false);
+  assert.equal(state.url.includes('/whip/'), false);
+});
