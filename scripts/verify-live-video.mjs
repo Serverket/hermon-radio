@@ -31,9 +31,17 @@ function readEnvValue(filePath, key) {
 
 const ORIGIN = (process.env.VIDEO_CHECK_ORIGIN || 'https://hermon-radio.duckdns.org').replace(/\/$/, '');
 const STREAM_ID = (process.env.VIDEO_CHECK_STREAM_ID || 'radiohermon_live').replace(/[^a-zA-Z0-9_-]/g, '');
+const ENV_FILE = path.join(ROOT, 'backend', '.env');
+const WHIP_PUBLIC_BASE = (
+  process.env.WHIP_PUBLIC_BASE || readEnvValue(ENV_FILE, 'WHIP_PUBLIC_BASE')
+).replace(/\/$/, '');
+const WHIP_INGEST_KEY = (
+  process.env.WHIP_INGEST_KEY || readEnvValue(ENV_FILE, 'WHIP_INGEST_KEY')
+).trim();
 const WHIP_BASE = (
   process.env.RECORDING_WHIP_PUBLISH_BASE ||
-  readEnvValue(path.join(ROOT, 'backend', '.env'), 'RECORDING_WHIP_PUBLISH_BASE')
+  readEnvValue(ENV_FILE, 'RECORDING_WHIP_PUBLISH_BASE') ||
+  (WHIP_PUBLIC_BASE && WHIP_INGEST_KEY ? `${WHIP_PUBLIC_BASE}/${WHIP_INGEST_KEY}` : '')
 ).replace(/\/$/, '');
 
 const checks = [];
