@@ -1,5 +1,5 @@
 {
-  "version": "3.5.10",
-  "note": "Add WHIP/WHEP video pipeline regression tests, Nginx contract validator, and live HTTPS check",
-  "date": "2026-12-22T15:25:46.828Z"
+  "version": "3.5.11",
+  "note": "Add recent broadcast source visual previews (desktop hover popover and mobile tap-to-expand drawer)",
+  "date": "2026-12-25T17:40:47.381Z"
 }

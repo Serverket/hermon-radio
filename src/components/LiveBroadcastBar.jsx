@@ -1,6 +1,9 @@
 /* eslint-disable react/prop-types */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDownIcon,
   CloseIcon,
+  EyeIcon,
   FullscreenModeIcon,
   ImageIcon,
   InlineModeIcon,
@@ -14,7 +17,26 @@ import {
   VideoCamIcon,
   YouTubeIcon,
 } from './Icons';
+import { DesktopRecentPreviewPopover, MobileRecentPreviewDrawer } from './RecentSourcePreview';
 import { getOverlayDisplayLabel, isVideoOverlayType } from '../utils/vdoUrl';
+
+function useIsTouchOrCompactViewport() {
+  const query = '(max-width: 639px), ((hover: none) and (pointer: coarse))';
+  const getMatch = () => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia(query).matches;
+  };
+  const [matches, setMatches] = useState(getMatch);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  return matches;
+}
 
 const TYPE_ICONS = {
   vdoninja: VideoCamIcon,
@@ -63,11 +85,113 @@ export default function LiveBroadcastBar({
   const isLive = Boolean(liveOverlay?.visible && hasContent);
   const hasCaption = Boolean(isLive && isVideoOverlayType(liveOverlay?.type) && liveOverlay?.caption?.visible);
   const previousSource = liveOverlay?.previousSource || null;
-  const recentSources = Array.isArray(liveOverlay?.recentSources) ? liveOverlay.recentSources : [];
+  const recentSources = useMemo(
+    () => (Array.isArray(liveOverlay?.recentSources) ? liveOverlay.recentSources : []),
+    [liveOverlay?.recentSources]
+  );
+
+  const isTouchPreview = useIsTouchOrCompactViewport();
+  const [hoveredPreview, setHoveredPreview] = useState(null); // { id, rect }
+  const [expandedRecentId, setExpandedRecentId] = useState(null);
+  const openTimerRef = useRef(null);
+  const closeTimerRef = useRef(null);
+  const suppressHoverUntilRef = useRef(0);
+
+  const clearPreviewTimers = useCallback(() => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearPreviewTimers(), [clearPreviewTimers]);
+
+  // Dismiss stale hover/expanded state if that source is removed or viewport mode switches
+  useEffect(() => {
+    if (hoveredPreview && !recentSources.some((s) => s.id === hoveredPreview.id)) {
+      setHoveredPreview(null);
+    }
+    if (expandedRecentId && !recentSources.some((s) => s.id === expandedRecentId)) {
+      setExpandedRecentId(null);
+    }
+  }, [recentSources, hoveredPreview, expandedRecentId]);
+
+  useEffect(() => {
+    if (isTouchPreview) setHoveredPreview(null);
+    else setExpandedRecentId(null);
+  }, [isTouchPreview]);
+
+  useEffect(() => {
+    if (!hoveredPreview && !expandedRecentId) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        clearPreviewTimers();
+        setHoveredPreview(null);
+        setExpandedRecentId(null);
+      }
+    };
+    const onViewportShift = () => {
+      if (hoveredPreview) {
+        clearPreviewTimers();
+        setHoveredPreview(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onViewportShift, true);
+    window.addEventListener('resize', onViewportShift);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onViewportShift, true);
+      window.removeEventListener('resize', onViewportShift);
+    };
+  }, [hoveredPreview, expandedRecentId, clearPreviewTimers]);
+
+  const scheduleHoverOpen = (srcId, el) => {
+    if (isTouchPreview || !el || Date.now() < suppressHoverUntilRef.current) return;
+    clearPreviewTimers();
+    const rect = el.getBoundingClientRect();
+    const isDark = Boolean(el.closest('.dark') || document.documentElement.classList.contains('dark'));
+    openTimerRef.current = setTimeout(() => {
+      setHoveredPreview({ id: srcId, rect, isDark });
+    }, 220);
+  };
+
+  const scheduleHoverClose = () => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      setHoveredPreview(null);
+    }, 150);
+  };
+
+  const cancelHoverClose = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
 
   if (!isLive && !hasContent && !previousSource && recentSources.length === 0 && !activeRecording) {
     return null;
   }
+
+  const hoveredSource = hoveredPreview
+    ? recentSources.find((s) => s.id === hoveredPreview.id) || null
+    : null;
+  const expandedSource = expandedRecentId
+    ? recentSources.find((s) => s.id === expandedRecentId) || null
+    : null;
+  const isSourceActive = (src) =>
+    Boolean(src && isLive && liveOverlay.type === src.type && liveOverlay.url === src.url);
+  const isSourcePaused = (src) =>
+    Boolean(src && !isLive && hasContent && liveOverlay.type === src.type && liveOverlay.url === src.url);
 
   const activeLabel = getOverlayDisplayLabel(liveOverlay);
   const nextPosition = liveOverlay?.position === 'fullscreen' ? 'inline' : 'fullscreen';
@@ -229,16 +353,19 @@ export default function LiveBroadcastBar({
         </div>
       )}
 
-      {/* Row 2: Intuitive Recent Sources Switcher */}
+      {/* Row 2: Intuitive Recent Sources Switcher with Desktop Hover Popover & Mobile Tap Expandable */}
       {recentSources.length > 0 && (
         <div
           className={`${
             showStatusRow || activeRecording ? 'pt-2 border-t border-slate-200/70 dark:border-white/10' : ''
           } space-y-1.5`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Fuentes recientes · clic para activar
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <EyeIcon className="w-3 h-3 text-amber-500 dark:text-amber-400 flex-shrink-0" />
+              {isTouchPreview
+                ? 'Fuentes recientes · toca para previsualizar'
+                : 'Fuentes recientes · pasa el cursor para ver · clic para activar'}
             </span>
             <div className="flex items-center gap-2">
               {onClearRecent && removableRecentCount >= 2 && (
@@ -259,31 +386,50 @@ export default function LiveBroadcastBar({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {recentSources.map((src) => {
-              const isCurrentActive =
-                isLive && liveOverlay.type === src.type && liveOverlay.url === src.url;
-              const isCurrentPaused =
-                !isLive && hasContent && liveOverlay.type === src.type && liveOverlay.url === src.url;
+              const isCurrentActive = isSourceActive(src);
+              const isCurrentPaused = isSourcePaused(src);
+              const isExpanded = isTouchPreview && expandedRecentId === src.id;
+              const isHovered = !isTouchPreview && hoveredPreview?.id === src.id;
               return (
                 <div
                   key={src.id}
+                  onMouseEnter={(e) => scheduleHoverOpen(src.id, e.currentTarget)}
+                  onMouseLeave={scheduleHoverClose}
                   className={`inline-flex items-center rounded-xl overflow-hidden text-[11px] font-bold transition-all ${
                     isCurrentActive
                       ? 'pill-gold-soft ring-1 ring-amber-400/50 shadow-sm'
-                      : 'glass-pill text-slate-700 dark:text-slate-200'
+                      : isExpanded || isHovered
+                        ? 'glass-pill text-slate-800 dark:text-white ring-1 ring-amber-400/55 shadow-sm'
+                        : 'glass-pill text-slate-700 dark:text-slate-200'
                   }`}
                 >
                   <button
                     type="button"
-                    disabled={busy || isCurrentActive}
-                    onClick={() => onRestoreRecent(src.id)}
-                    title={
-                      isCurrentActive
-                        ? `Al aire ahora: ${src.label}`
-                        : isCurrentPaused
-                          ? `Reanudar ${src.label}`
-                          : `Cambiar a ${src.label}`
-                    }
-                    className="px-2.5 py-1.5 inline-flex items-center gap-1.5 hover:bg-white/40 dark:hover:bg-white/10 disabled:cursor-default transition-colors"
+                    disabled={busy}
+                    aria-disabled={!isTouchPreview && isCurrentActive ? true : undefined}
+                    aria-expanded={isTouchPreview ? isExpanded : undefined}
+                    onFocus={(e) => {
+                      if (!isTouchPreview && e.currentTarget.matches?.(':focus-visible')) {
+                        scheduleHoverOpen(src.id, e.currentTarget.parentElement);
+                      }
+                    }}
+                    onBlur={scheduleHoverClose}
+                    onClick={() => {
+                      if (isTouchPreview) {
+                        setExpandedRecentId((curr) => (curr === src.id ? null : src.id));
+                        return;
+                      }
+                      if (isCurrentActive) return;
+                      suppressHoverUntilRef.current = Date.now() + 650;
+                      clearPreviewTimers();
+                      setHoveredPreview(null);
+                      onRestoreRecent(src.id);
+                    }}
+                    className={`px-2.5 py-1.5 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+                      !isTouchPreview && isCurrentActive
+                        ? 'cursor-default'
+                        : 'hover:bg-white/40 dark:hover:bg-white/10'
+                    }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
@@ -296,12 +442,29 @@ export default function LiveBroadcastBar({
                     />
                     <SourceTypeIcon type={src.type} className="w-3 h-3 flex-shrink-0" />
                     <span className="truncate max-w-[155px]">{src.label}</span>
+                    {isTouchPreview && (
+                      <ChevronDownIcon
+                        className={`w-3 h-3 flex-shrink-0 opacity-75 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180 text-amber-500 dark:text-amber-400' : ''
+                        }`}
+                      />
+                    )}
                   </button>
-                  {!isCurrentActive && (
+                  {!isCurrentActive && !isTouchPreview && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => onRemoveRecent(src.id)}
+                      onMouseEnter={(e) => {
+                        e.stopPropagation();
+                        clearPreviewTimers();
+                        setHoveredPreview(null);
+                      }}
+                      onClick={() => {
+                        suppressHoverUntilRef.current = Date.now() + 650;
+                        clearPreviewTimers();
+                        setHoveredPreview(null);
+                        onRemoveRecent(src.id);
+                      }}
                       aria-label={`Quitar ${src.label} de recientes`}
                       title={isCurrentPaused ? 'Quitar transmisión pausada y borrar de recientes' : 'Quitar de recientes'}
                       className="px-1.5 py-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors border-l border-slate-200/60 dark:border-white/10"
@@ -313,6 +476,38 @@ export default function LiveBroadcastBar({
               );
             })}
           </div>
+
+          {/* Mobile / Touch inline expandable preview */}
+          {isTouchPreview && expandedSource && (
+            <MobileRecentPreviewDrawer
+              source={expandedSource}
+              isCurrentActive={isSourceActive(expandedSource)}
+              isCurrentPaused={isSourcePaused(expandedSource)}
+              busy={busy}
+              onActivate={(id) => {
+                setExpandedRecentId(null);
+                onRestoreRecent(id);
+              }}
+              onRemove={(id) => {
+                setExpandedRecentId(null);
+                onRemoveRecent(id);
+              }}
+              onClose={() => setExpandedRecentId(null)}
+            />
+          )}
+
+          {/* Desktop floating hover preview (portalized to prevent dock clipping) */}
+          {!isTouchPreview && hoveredSource && hoveredPreview?.rect && (
+            <DesktopRecentPreviewPopover
+              source={hoveredSource}
+              anchorRect={hoveredPreview.rect}
+              isDark={Boolean(hoveredPreview.isDark)}
+              isCurrentActive={isSourceActive(hoveredSource)}
+              isCurrentPaused={isSourcePaused(hoveredSource)}
+              onMouseEnter={cancelHoverClose}
+              onMouseLeave={scheduleHoverClose}
+            />
+          )}
         </div>
       )}
     </div>

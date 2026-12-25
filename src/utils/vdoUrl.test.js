@@ -5,7 +5,9 @@ import {
   DEFAULT_VDO_VIEW,
   buildYoutubeEmbedUrl,
   extractYoutubeId,
+  formatRelativeSavedTime,
   getOverlayDisplayLabel,
+  getRecentSourcePreviewMeta,
   isSafeMediaUrl,
   isSameVdoStream,
   resolveLiveBroadcastPair,
@@ -113,4 +115,66 @@ test('resolveLiveBroadcastPair guarantees WHIP push is ALWAYS paired with /watch
   assert.equal(externalGuest.isCustomViewOnly, true);
   assert.equal(externalGuest.usesWhip, false);
   assert.equal(externalGuest.viewUrl, 'https://vdo.ninja/?view=invitado_remoto&autoplay=1');
+});
+
+test('getRecentSourcePreviewMeta generates muted previews for WHEP live, VDO.ninja, YouTube, and Images', () => {
+  const whep = getRecentSourcePreviewMeta({
+    type: 'vdoninja',
+    url: 'https://hermon-radio.duckdns.org/watch/radiohermon_live/?autoplay=1',
+    position: 'inline',
+  });
+  assert.equal(whep.kind, 'live');
+  assert.equal(whep.protocol, 'WHEP');
+  assert.equal(whep.streamId, 'radiohermon_live');
+  assert.equal(new URL(whep.iframeUrl).searchParams.get('muted'), '1');
+  assert.equal(new URL(whep.iframeUrl).searchParams.get('playsinline'), '1');
+
+  const vdo = getRecentSourcePreviewMeta({
+    type: 'vdoninja',
+    url: 'https://vdo.ninja/?view=invitado_1&autoplay=1',
+    position: 'fullscreen',
+  });
+  assert.equal(vdo.kind, 'live');
+  assert.equal(vdo.protocol, 'VDO.ninja');
+  assert.equal(vdo.positionLabel, 'Completa');
+  assert.equal(new URL(vdo.iframeUrl).searchParams.get('mute'), '1');
+
+  const yt = getRecentSourcePreviewMeta({
+    type: 'youtube',
+    url: 'https://www.youtube.com/live/liveStream99',
+    position: 'inline',
+  });
+  assert.equal(yt.kind, 'youtube');
+  assert.equal(yt.videoId, 'liveStream99');
+  assert.equal(yt.thumbnailUrl, 'https://i.ytimg.com/vi/liveStream99/hqdefault.jpg');
+  assert.equal(new URL(yt.embedUrl).searchParams.get('mute'), '1');
+
+  const img = getRecentSourcePreviewMeta({
+    type: 'image',
+    url: '/programs/regular/AlfayOmega.webp',
+    fit: 'cover',
+    text: 'Culto Especial 6 PM',
+    position: 'inline',
+  });
+  assert.equal(img.kind, 'image');
+  assert.equal(img.fit, 'cover');
+  assert.equal(img.captionText, 'Culto Especial 6 PM');
+
+  const dataImg = getRecentSourcePreviewMeta({
+    type: 'image',
+    url: 'data:image/png;base64,iVBORw0KGgo=',
+    fit: 'contain',
+  });
+  assert.equal(dataImg.kind, 'image');
+  assert.equal(dataImg.imageUrl, 'data:image/png;base64,iVBORw0KGgo=');
+
+  assert.equal(getRecentSourcePreviewMeta(null).kind, 'empty');
+  assert.equal(getRecentSourcePreviewMeta({ type: 'custom', url: 'https://example.com/stream' }).kind, 'link');
+
+  const now = Date.parse('2026-12-23T15:30:00.000Z');
+  assert.equal(formatRelativeSavedTime('2026-12-23T15:29:40.000Z', now), 'Justo ahora');
+  assert.equal(formatRelativeSavedTime('2026-12-23T15:21:00.000Z', now), 'Hace 9 min');
+  assert.equal(formatRelativeSavedTime('2026-12-23T13:00:00.000Z', now), 'Hace 2 h');
+  assert.equal(formatRelativeSavedTime('2026-12-21T13:00:00.000Z', now), 'Hace 2 d');
+  assert.equal(formatRelativeSavedTime('', now), '');
 });

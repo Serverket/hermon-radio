@@ -285,3 +285,110 @@ export function getOverlayDisplayLabel(overlay) {
 
   return 'Transmisión especial';
 }
+
+/**
+ * Builds muted, safe preview metadata for any entry in `liveOverlay.recentSources`
+ * so operators can visually inspect a source (desktop hover popup or mobile expandable)
+ * without triggering audio or altering the active broadcast.
+ */
+export function getRecentSourcePreviewMeta(source) {
+  if (!source || typeof source !== 'object') {
+    return { kind: 'empty', badge: 'Fuente', muted: true };
+  }
+
+  const cleanUrl = extractIframeSrc(source.url);
+  const positionLabel = source.position === 'fullscreen' ? 'Completa' : 'Integrado';
+
+  if (source.type === 'image') {
+    return {
+      kind: 'image',
+      badge: 'Imagen',
+      imageUrl: cleanUrl,
+      fit: source.fit === 'cover' ? 'cover' : 'contain',
+      captionText: typeof source.text === 'string' ? source.text.trim() : '',
+      bgColor: source.bgColor || '#1f2937',
+      textColor: source.textColor || '#ffffff',
+      positionLabel,
+      muted: true,
+    };
+  }
+
+  if (source.type === 'youtube') {
+    const videoId = extractYoutubeId(cleanUrl);
+    const baseEmbed = buildYoutubeEmbedUrl(cleanUrl);
+    let mutedEmbedUrl = baseEmbed;
+    if (baseEmbed) {
+      try {
+        const u = new URL(baseEmbed);
+        u.searchParams.set('mute', '1');
+        u.searchParams.set('autoplay', '1');
+        mutedEmbedUrl = u.toString();
+      } catch {
+        // Keep baseEmbed
+      }
+    }
+    return {
+      kind: 'youtube',
+      badge: 'YouTube',
+      videoId,
+      thumbnailUrl: videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg` : '',
+      embedUrl: mutedEmbedUrl,
+      positionLabel,
+      muted: true,
+    };
+  }
+
+  if (source.type === 'vdoninja') {
+    const pair = resolveVdoPair(cleanUrl);
+    let iframeUrl = cleanUrl;
+    let protocol = 'VDO.ninja';
+    try {
+      const u = new URL(/^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`);
+      if (/^\/watch\/[a-zA-Z0-9_-]+\/?$/.test(u.pathname)) {
+        protocol = 'WHEP';
+        u.searchParams.set('muted', '1');
+        u.searchParams.set('autoplay', '1');
+        u.searchParams.set('playsinline', '1');
+        iframeUrl = u.toString();
+      } else if (u.hostname.includes('vdo.ninja') || u.hostname.includes('obs.ninja')) {
+        u.searchParams.set('mute', '1');
+        u.searchParams.set('muted', '1');
+        u.searchParams.set('autoplay', '1');
+        iframeUrl = u.toString();
+      }
+    } catch {
+      // Keep cleanUrl
+    }
+    return {
+      kind: 'live',
+      badge: `En Vivo · ${protocol}`,
+      protocol,
+      streamId: pair.streamId || '',
+      iframeUrl,
+      positionLabel,
+      muted: true,
+    };
+  }
+
+  return {
+    kind: 'link',
+    badge: 'Fuente',
+    url: cleanUrl,
+    positionLabel,
+    muted: true,
+  };
+}
+
+export function formatRelativeSavedTime(isoString, nowMs = Date.now()) {
+  if (!isoString) return '';
+  const ts = new Date(isoString).getTime();
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 45) return 'Justo ahora';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Hace ${diffMin} min`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Hace ${diffHr} h`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `Hace ${diffDays} d`;
+}
