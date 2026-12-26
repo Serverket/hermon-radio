@@ -11,6 +11,8 @@ import {
   normalizeStreamId,
   buildAudioFfmpegArgs,
   buildVideoFfmpegArgs,
+  buildStudioSyncedFfmpegArgs,
+  buildStudioAudioOnlyFfmpegArgs,
   createSignedToken,
   verifySignedToken,
   RecordingManager,
@@ -79,6 +81,20 @@ test('buildAudioFfmpegArgs and buildVideoFfmpegArgs enforce compressed H.264/AAC
   assert.ok(vArgs.includes('28'));
   assert.ok(vArgs.includes('tcp'));
   assert.ok(vArgs.includes('matroska'));
+  assert.ok(vArgs.includes('-an'));
+
+  const sAvArgs = buildStudioSyncedFfmpegArgs('rtsp://127.0.0.1:8554/radiohermon_estudio', '/tmp/sav.mkv');
+  assert.ok(sAvArgs.includes('libx264'));
+  assert.ok(sAvArgs.includes('aac'));
+  assert.ok(sAvArgs.includes('96k'));
+  assert.ok(!sAvArgs.includes('-an'));
+  assert.ok(sAvArgs.includes('matroska'));
+
+  const sAudioArgs = buildStudioAudioOnlyFfmpegArgs('rtsp://127.0.0.1:8554/radiohermon_estudio', '/tmp/sa.mka');
+  assert.ok(sAudioArgs.includes('-vn'));
+  assert.ok(sAudioArgs.includes('aac'));
+  assert.ok(sAudioArgs.includes('96k'));
+  assert.ok(sAudioArgs.includes('matroska'));
 });
 
 test('signed tokens validate payload, reject tampering, and reject expired tokens', () => {

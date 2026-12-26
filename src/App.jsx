@@ -11,6 +11,7 @@ import AnimatedBackground from './components/AnimatedBackground';
 import InstallBanner from './components/InstallBanner';
 import UpdateBanner from './components/UpdateBanner';
 import AdminBroadcastDock from './components/AdminBroadcastDock';
+import WhepLivePlayer from './components/WhepLivePlayer';
 import ProgramAdsPanel from './components/ProgramAdsPanel';
 import ProgramContactActions from './components/ProgramContactActions';
 import LinkedProgramText from './components/LinkedProgramText';
@@ -326,6 +327,8 @@ function App() {
   const [cameraTabOpen, setCameraTabOpen] = useState(false);
   const [externalMode, setExternalMode] = useState(false);
   const [controlsMinimized, setControlsMinimized] = useState(false);
+  const [studioAudioStream, setStudioAudioStream] = useState(null);
+  const handleStudioAudioStream = useCallback((stream) => setStudioAudioStream(stream || null), []);
   const [toast, setToast] = useState(null);
   const {
     schedule: programSchedule,
@@ -1085,7 +1088,9 @@ function App() {
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     {liveOverlay.type === 'vdoninja'
-                      ? 'Video directo'
+                      ? liveOverlay.studioAudioOnly && liveOverlay.audioSource === 'studio'
+                        ? 'Audio en vivo · Estudio'
+                        : 'Video directo'
                       : liveOverlay.type === 'youtube'
                       ? 'Video'
                       : liveOverlay.type === 'image'
@@ -1163,14 +1168,13 @@ function App() {
 
                   {liveOverlay.type === 'vdoninja' && (
                     <div className="relative overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
-                      <iframe
-                        key={liveOverlay.url}
-                        src={vdoNinjaUrl(liveOverlay.url)}
-                        allow="autoplay; camera; microphone; fullscreen; picture-in-picture; display-capture; clipboard-read; clipboard-write"
-                        allowFullScreen
-                        className="w-full h-full border-none"
-                        title="VDO.ninja Stream"
-                        loading="eager"
+                      <WhepLivePlayer
+                        url={liveOverlay.url}
+                        fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
+                        audioSource={liveOverlay.audioSource || 'radio'}
+                        studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
+                        onStudioAudioStream={handleStudioAudioStream}
+                        className="w-full h-full object-contain"
                       />
                       {activeVideoCaption && (
                         <div className="absolute inset-x-2 bottom-2 z-20 pointer-events-none">
@@ -1290,8 +1294,17 @@ function App() {
               </div>
             )}
 
-            {/* Audio Player with Live Spectrogram & Audio-Reactive Background Sync */}
-            <CustomPlayer darkMode={darkToggle} src="https://app0102.sonicpanelradio.com/8840/stream" />
+            {/* Audio Player with Live Spectrogram & Real-Time Studio Audio Replacement */}
+            <CustomPlayer
+              darkMode={darkToggle}
+              src="https://app0102.sonicpanelradio.com/8840/stream"
+              studioAudioActive={Boolean(
+                liveOverlay.visible &&
+                  liveOverlay.type === 'vdoninja' &&
+                  liveOverlay.audioSource === 'studio'
+              )}
+              studioAudioStream={studioAudioStream}
+            />
 
             {/* Mobile-only Live Transcript Jump Cue (only visible while transcribing live) */}
             {showSideTranscript && liveSermon && (
@@ -1589,13 +1602,13 @@ function App() {
 
                 {liveOverlay.type === 'vdoninja' && (
                   <div className="relative w-full h-full bg-black">
-                    <iframe
-                      key={liveOverlay.url}
-                      src={vdoNinjaUrl(liveOverlay.url)}
-                      allow="autoplay; camera; microphone; fullscreen; picture-in-picture; display-capture; clipboard-read; clipboard-write"
-                      allowFullScreen
-                      className="w-full h-full border-none"
-                      title="VDO.ninja Stream"
+                    <WhepLivePlayer
+                      url={liveOverlay.url}
+                      fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
+                      audioSource={liveOverlay.audioSource || 'radio'}
+                      studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
+                      onStudioAudioStream={handleStudioAudioStream}
+                      className="w-full h-full object-contain"
                     />
                     {activeVideoCaption && (
                       <div className="absolute inset-x-4 sm:inset-x-10 bottom-6 sm:bottom-10 z-[155] flex justify-center pointer-events-none">

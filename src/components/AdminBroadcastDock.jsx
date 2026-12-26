@@ -1,13 +1,14 @@
 /* eslint-disable react/prop-types */
 import { useState, useEffect, useRef } from 'react';
 import {
-  CloseIcon,
   ChevronDownIcon,
+  CloseIcon,
   ImageIcon,
   TextIcon,
   YouTubeIcon,
   VideoCamIcon,
   InlineModeIcon,
+  MicIcon,
   BookIcon,
   TrashIcon,
   SendIcon,
@@ -27,10 +28,13 @@ import {
   isSameVdoStream,
   isVideoOverlayType,
   resolveLiveBroadcastPair,
+  resolveWhipViewerUrl,
+  STUDIO_STREAM_ID,
 } from '../utils/vdoUrl';
 import { InfoTip, OverlayColorControls, OverlayPositionControls, OverlayTextFields } from './OverlayControls';
 import LiveBroadcastBar from './LiveBroadcastBar';
 import RecordingsLibraryTab from './RecordingsLibraryTab';
+import StudioBroadcastTab from './StudioBroadcastTab';
 
 const DOCK_EDGE_KEY = 'hermon_admin_dock_edge';
 const VALID_EDGES = ['top', 'bottom', 'left', 'right'];
@@ -51,7 +55,8 @@ const SOURCE_OPTIONS = [
   { id: 'text', label: 'Texto', icon: TextIcon },
   { id: 'youtube', label: 'YouTube', icon: YouTubeIcon },
   { id: 'vdoninja', label: 'En Vivo', icon: VideoCamIcon },
-  { id: 'recordings', label: 'Grabaciones', icon: ArchiveIcon },
+  { id: 'studio', label: 'Estudio', icon: MicIcon },
+  { id: 'recordings', label: 'Grabaciones', compactLabel: 'Archivo', icon: ArchiveIcon },
 ];
 
 function readStoredEdge() {
@@ -227,7 +232,8 @@ const AdminBroadcastDock = ({
   const [previewEdge, setPreviewEdge] = useState(edge);
   const [honeypot, setHoneypot] = useState('');
   const [textDisplayMode, setTextDisplayMode] = useState('over_video');
-  const [isRecordingsTab, setIsRecordingsTab] = useState(false);
+  const [specialTab, setSpecialTab] = useState(''); // '' | 'studio' | 'recordings'
+  const [studioActive, setStudioActive] = useState(false);
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [lockedCameraPushUrl, setLockedCameraPushUrl] = useState('');
   const dockRef = useRef(null);
@@ -446,12 +452,14 @@ const AdminBroadcastDock = ({
       // the text itself still begins with a structured (RVR1960) header.
       ...(fields.text !== undefined && !hasScriptureHeaderLine(fields.text) ? { title: '' } : {}),
     }));
+  const isRecordingsTab = specialTab === 'recordings';
+  const isStudioTab = specialTab === 'studio';
   const selectSourceType = (nextType) => {
-    if (nextType === 'recordings') {
-      setIsRecordingsTab(true);
+    if (nextType === 'recordings' || nextType === 'studio') {
+      setSpecialTab(nextType);
       return;
     }
-    setIsRecordingsTab(false);
+    setSpecialTab('');
     setDraftOverlay((o) => {
       if (nextType === 'text' && o.type !== 'text') {
         const hadStaleBible = isBibleOverlayText(o.text, o.title);
@@ -469,6 +477,10 @@ const AdminBroadcastDock = ({
       return { ...o, type: nextType };
     });
   };
+
+  const studioViewUrl =
+    resolveWhipViewerUrl(recordingSnapshot?.whipPublishBase, STUDIO_STREAM_ID) ||
+    `https://vdo.ninja/?view=${STUDIO_STREAM_ID}&autoplay=1`;
 
   const publishVdoLive = async ({ withRecording = false, visible = true } = {}) => {
     const effectiveViewUrl = vdoPair.viewUrl;
@@ -491,8 +503,52 @@ const AdminBroadcastDock = ({
         : 'Video guardado en pausa (oculto)'
     );
     if (saved && withRecording && !activeRec) {
-      await onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live' });
+      await onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live', audioSource: 'radio' });
     }
+  };
+
+  const publishStudioLive = async ({
+    withRecording = false,
+    visible = true,
+    audioSource = 'radio',
+    studioAudioOnly = false,
+    streamId = STUDIO_STREAM_ID,
+  } = {}) => {
+    const targetViewUrl =
+      resolveWhipViewerUrl(recordingSnapshot?.whipPublishBase, streamId) ||
+      `https://vdo.ninja/?view=${encodeURIComponent(streamId)}&autoplay=1`;
+    const saved = await dispatchOverlayAction(
+      'publish_media',
+      {
+        type: 'vdoninja',
+        url: targetViewUrl,
+        position: draftOverlay.position,
+        visible,
+        audioSource,
+        studioAudioOnly,
+      },
+      visible
+        ? withRecording
+          ? audioSource === 'studio'
+            ? 'Estudio al aire con audio en vivo · grabando'
+            : 'Estudio al aire · iniciando grabación'
+          : audioSource === 'studio'
+            ? 'Estudio al aire con audio en vivo'
+            : 'Estudio al aire'
+        : 'Estudio guardado en pausa'
+    );
+    if (saved && withRecording && !activeRec) {
+      await onStartRecording?.({ streamId, audioSource, studioAudioOnly });
+    }
+  };
+
+  const formatRecTimer = (sec) => {
+    const t = Math.max(0, Number(sec || 0));
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const s = t % 60;
+    const p = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
   };
 
   const renderBibleButton = (sizeClass) =>
@@ -507,15 +563,6 @@ const AdminBroadcastDock = ({
         <BookIcon className="w-4 h-4" />
       </button>
     );
-
-  const formatRecTimer = (sec) => {
-    const t = Math.max(0, Number(sec || 0));
-    const h = Math.floor(t / 3600);
-    const m = Math.floor((t % 3600) / 60);
-    const s = t % 60;
-    const p = (n) => String(n).padStart(2, '0');
-    return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
-  };
 
   const resetOverlay = async () => {
     if (!hasAnythingToStop) return;
@@ -565,7 +612,7 @@ const AdminBroadcastDock = ({
   };
 
   const renderDockContent = () => {
-    const activeTabId = isRecordingsTab ? 'recordings' : draftOverlay.type;
+    const activeTabId = specialTab || draftOverlay.type;
     const recordingsCount = recordingSnapshot?.recordings?.length || 0;
 
     return (
@@ -574,7 +621,13 @@ const AdminBroadcastDock = ({
           Avoid duplicating the active recording bar when the active tab already owns its own REC control. */}
       <LiveBroadcastBar
         liveOverlay={liveOverlay}
-        activeRecording={isRecordingsTab || (draftOverlay.type === 'vdo' && cameraTabOpen) ? null : activeRec}
+        activeRecording={
+          isRecordingsTab ||
+          (isStudioTab && studioActive) ||
+          (!specialTab && draftOverlay.type === 'vdoninja' && cameraTabOpen)
+            ? null
+            : activeRec
+        }
         recElapsedSec={recElapsedSec}
         recordingBusy={recordingBusy}
         busy={overlayBusy}
@@ -590,6 +643,9 @@ const AdminBroadcastDock = ({
           )
         }
         onClearCaption={() => dispatchOverlayAction('clear_text', {}, 'Texto quitado del video')}
+        onReturnAudioToRadio={() =>
+          dispatchOverlayAction('set_audio_source', { audioSource: 'radio' }, 'Audio devuelto a Radio 95.3 FM')
+        }
         onRestorePrevious={() =>
           dispatchOverlayAction(
             'restore_previous',
@@ -609,47 +665,60 @@ const AdminBroadcastDock = ({
         onStopRecording={onStopRecording}
       />
 
-      {/* Row 1: Unified Tabs (Imagen | Texto | YouTube | En Vivo | Grabaciones) + Position/Fit */}
-      <div className={isVertical ? 'space-y-2.5' : 'flex flex-wrap items-center gap-3'}>
+      {/* Row 1: Responsive 6-Tab Nav (3x2 grid on mobile, 2x3 on vertical dock, inline row on desktop) + Position/Fit */}
+      <div className={isVertical ? 'space-y-2.5' : 'flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3'}>
         <div
           className={`glass-inner p-1 rounded-2xl max-w-full ${
             isVertical
               ? 'grid grid-cols-2 gap-1'
-              : 'flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible'
+              : 'grid grid-cols-3 gap-1 sm:flex sm:items-center sm:flex-wrap'
           }`}
         >
           {SOURCE_OPTIONS.map((opt) => {
             const IconComp = opt.icon;
             const isActiveTab = activeTabId === opt.id;
             const isRecTab = opt.id === 'recordings';
+            const isStudioOpt = opt.id === 'studio';
             return (
               <button
                 key={opt.id}
                 type="button"
                 title={opt.label}
                 onClick={() => selectSourceType(opt.id)}
-                className={`relative flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap flex-shrink-0 transition-all ${
-                  isVertical && isRecTab ? 'col-span-2' : ''
+                className={`relative flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl font-bold whitespace-nowrap transition-all ${
+                  isVertical
+                    ? 'px-2.5 py-2 text-xs'
+                    : 'px-1.5 py-2.5 sm:px-3 sm:py-2 text-[10.5px] min-[375px]:text-[11px] sm:text-xs sm:flex-shrink-0'
                 } ${
                   isActiveTab
                     ? 'btn-opal-gold'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/5'
                 }`}
               >
-                <IconComp />
-                <span>{opt.label}</span>
+                <IconComp className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" />
+                {opt.compactLabel && !isVertical ? (
+                  <>
+                    <span className="min-[410px]:hidden">{opt.compactLabel}</span>
+                    <span className="hidden min-[410px]:inline">{opt.label}</span>
+                  </>
+                ) : (
+                  <span className="truncate">{opt.label}</span>
+                )}
+                {isStudioOpt && studioActive && (
+                  <span className="absolute top-1 right-1 sm:static w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+                )}
                 {isRecTab && activeRec && (
-                  <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+                  <span className="absolute top-1 right-1 sm:static w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
                 )}
                 {isRecTab && !activeRec && recordingsCount > 0 && (
-                  <span className="text-[10px] opacity-75">({recordingsCount})</span>
+                  <span className="hidden sm:inline text-[10px] opacity-75">({recordingsCount})</span>
                 )}
               </button>
             );
           })}
         </div>
 
-        {!isRecordingsTab && !isTextOverVideoMode && (
+        {!isRecordingsTab && !(isTextOverVideoMode && !specialTab) && (
           <>
             {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
             <OverlayPositionControls
@@ -660,7 +729,7 @@ const AdminBroadcastDock = ({
           </>
         )}
 
-        {!isRecordingsTab && draftOverlay.type === 'image' && (
+        {!specialTab && draftOverlay.type === 'image' && (
           <>
             {!isVertical && <div className="hidden sm:block w-px h-7 bg-slate-200/70 dark:bg-white/10" />}
             <div
@@ -715,7 +784,7 @@ const AdminBroadcastDock = ({
           />
         )}
 
-        {!isRecordingsTab && draftOverlay.type === 'text' && (
+        {!specialTab && draftOverlay.type === 'text' && (
           <div className="space-y-3">
             <OverlayTextFields value={draftOverlay} onChange={updatePlainTextFields} />
             {hasLiveVideo && (
@@ -757,7 +826,7 @@ const AdminBroadcastDock = ({
           </div>
         )}
 
-        {!isRecordingsTab && draftOverlay.type === 'image' && (
+        {!specialTab && draftOverlay.type === 'image' && (
           <div className={`grid grid-cols-1 gap-3 ${!isVertical ? 'lg:grid-cols-2' : ''}`}>
             <div>
               <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
@@ -809,12 +878,12 @@ const AdminBroadcastDock = ({
           </div>
         )}
 
-        {/* Kept mounted (hidden via CSS when on another tab) so local VDO.ninja camera push never drops */}
-        <div className={!isRecordingsTab && draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
+        {/* Original Cabina "En Vivo" tab (100% preserved untouched; kept mounted so VDO.ninja never drops) */}
+        <div className={!specialTab && draftOverlay.type === 'vdoninja' ? 'space-y-3' : 'hidden'}>
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Transmisión en Vivo (VDO.ninja)
-              <InfoTip text="Activa la cámara en esta PC. Otros dispositivos con tu cuenta podrán controlar overlays y volver a este video sin cortarlo." />
+              Transmisión en Vivo (VDO.ninja · Cabina)
+              <InfoTip text="Activa la cámara en la PC de cabina. Otros dispositivos con tu cuenta podrán controlar overlays y volver a este video sin cortarlo." />
             </label>
             {customVdoLink.trim() && (
               <span className="pill-gold-soft px-2 py-0.5 rounded-full text-[10px] font-bold">
@@ -920,7 +989,7 @@ const AdminBroadcastDock = ({
                         <button
                           type="button"
                           disabled={recordingBusy}
-                          onClick={() => onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live' })}
+                          onClick={() => onStartRecording?.({ streamId: vdoPair.streamId || 'radiohermon_live', audioSource: 'radio' })}
                           className="px-3 py-1.5 rounded-full bg-red-600/90 hover:bg-red-500 text-white text-xs font-extrabold whitespace-nowrap flex items-center gap-1 disabled:opacity-50"
                           title="Grabar esta transmisión (Video + Audio)"
                         >
@@ -1020,7 +1089,26 @@ const AdminBroadcastDock = ({
           )}
         </div>
 
-        {!isRecordingsTab && draftOverlay.type === 'youtube' && (
+        {/* New Independent "Estudio" tab (kept mounted via CSS so active remote WHIP stream never drops) */}
+        <StudioBroadcastTab
+          visible={isStudioTab}
+          isVertical={isVertical}
+          liveOverlay={liveOverlay}
+          overlayBusy={overlayBusy}
+          recordingBusy={recordingBusy}
+          activeRec={activeRec}
+          recElapsedSec={recElapsedSec}
+          whipPublishBase={recordingSnapshot?.whipPublishBase || ''}
+          studioViewUrl={studioViewUrl}
+          onStudioActiveChange={setStudioActive}
+          onNotify={onNotify}
+          dispatchOverlayAction={dispatchOverlayAction}
+          onStartRecording={onStartRecording}
+          onStopRecording={onStopRecording}
+          onPublishStudioLive={publishStudioLive}
+        />
+
+        {!specialTab && draftOverlay.type === 'youtube' && (
           <div>
             <label className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
               URL de YouTube
@@ -1046,8 +1134,8 @@ const AdminBroadcastDock = ({
         )}
       </div>
 
-      {/* Actions Footer (hidden on Grabaciones tab since actions live inline inside the tab) */}
-      {isRecordingsTab ? null : draftOverlay.type === 'vdoninja' ? (
+      {/* Actions Footer (hidden on Grabaciones and Estudio tabs since their actions live inline) */}
+      {isRecordingsTab || isStudioTab ? null : draftOverlay.type === 'vdoninja' ? (
         <details className="group glass-inner rounded-2xl overflow-hidden">
           <summary className="flex items-center justify-between gap-2 p-3 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200 select-none">
             <span>Controles Manuales (Link VDO.ninja / Visible / Transmitir)</span>
@@ -1304,8 +1392,9 @@ const AdminBroadcastDock = ({
               {adminAuthed &&
                 SOURCE_OPTIONS.map((opt) => {
                   const IconComp = opt.icon;
-                  const active = (isRecordingsTab ? 'recordings' : draftOverlay.type) === opt.id;
+                  const active = (specialTab || draftOverlay.type) === opt.id;
                   const showRecDot = opt.id === 'recordings' && Boolean(activeRec);
+                  const showStudioDot = opt.id === 'studio' && studioActive;
                   return (
                     <button
                       key={opt.id}
@@ -1325,6 +1414,9 @@ const AdminBroadcastDock = ({
                       <IconComp />
                       {showRecDot && (
                         <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-600 border-2 border-white dark:border-slate-900 animate-pulse" />
+                      )}
+                      {showStudioDot && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 animate-pulse" />
                       )}
                     </button>
                   );

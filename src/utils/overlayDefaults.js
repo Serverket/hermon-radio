@@ -18,6 +18,8 @@ export const DEFAULT_OVERLAY = {
   fit: 'contain',
   revision: 0,
   updatedBy: '',
+  audioSource: 'radio',
+  studioAudioOnly: false,
   caption: { ...DEFAULT_CAPTION },
   previousSource: null,
   recentSources: [],
@@ -50,6 +52,8 @@ export function normalizeOverlayState(raw) {
     fit: src.fit === 'cover' ? 'cover' : 'contain',
     revision: Number.isInteger(src.revision) ? src.revision : 0,
     updatedBy: typeof src.updatedBy === 'string' ? src.updatedBy : '',
+    audioSource: src.audioSource === 'studio' && Boolean(src.visible) && type === 'vdoninja' ? 'studio' : 'radio',
+    studioAudioOnly: Boolean(src.studioAudioOnly && Boolean(src.visible) && type === 'vdoninja'),
     caption: {
       visible: Boolean(rawCaption.visible && captionText.trim()),
       text: captionText,

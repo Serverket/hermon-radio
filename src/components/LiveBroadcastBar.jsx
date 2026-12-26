@@ -8,8 +8,10 @@ import {
   ImageIcon,
   InlineModeIcon,
   LayersIcon,
+  MicIcon,
   PauseIcon,
   PlayIcon,
+  RadioIcon,
   RecordDotIcon,
   StopIcon,
   TextIcon,
@@ -73,6 +75,7 @@ export default function LiveBroadcastBar({
   onToggleVisible,
   onTogglePosition,
   onClearCaption,
+  onReturnAudioToRadio,
   onRestorePrevious,
   onRestoreRecent,
   onRemoveRecent,
@@ -238,10 +241,29 @@ export default function LiveBroadcastBar({
               Texto sobre video
             </span>
           )}
+
+          {isLive && liveOverlay?.audioSource === 'studio' && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 flex-shrink-0">
+              <MicIcon className="w-3 h-3" />
+              Audio de Estudio
+            </span>
+          )}
         </div>
 
         {/* Quick Multi-Device Action Buttons */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {isLive && liveOverlay?.audioSource === 'studio' && onReturnAudioToRadio && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onReturnAudioToRadio}
+              title="Devolver el audio de los oyentes a la señal 95.3 FM"
+              className="glass-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 inline-flex items-center gap-1 disabled:opacity-50"
+            >
+              <RadioIcon className="w-3 h-3" />
+              Volver a FM
+            </button>
+          )}
           {hasCaption && (
             <button
               type="button"

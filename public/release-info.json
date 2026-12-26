@@ -1,5 +1,5 @@
 {
-  "version": "3.5.11",
-  "note": "Add recent broadcast source visual previews (desktop hover popover and mobile tap-to-expand drawer)",
-  "date": "2026-12-25T17:40:47.381Z"
+  "version": "3.6.0",
+  "note": "Add independent Estudio tab for out-of-cabin live broadcasts, real-time web audio replacement, synced studio recordings, and remote cabin control",
+  "date": "2026-12-26T05:39:38.843Z"
 }

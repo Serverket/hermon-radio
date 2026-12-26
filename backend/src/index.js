@@ -425,6 +425,8 @@ app.post('/recordings/start', requireAdmin, async (req, res) => {
       notes: body.notes,
       tags: body.tags,
       streamId: body.streamId || 'radiohermon_live',
+      audioSource: body.audioSource === 'studio' ? 'studio' : 'radio',
+      studioAudioOnly: Boolean(body.studioAudioOnly),
       actor: body.deviceId || req.headers['x-device-id'] || '',
     });
     res.json({ active, snapshot: await recordingManager.getSnapshot() });

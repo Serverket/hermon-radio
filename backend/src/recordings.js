@@ -173,6 +173,50 @@ export function buildVideoFfmpegArgs(rtspUrl, outputPath) {
   ];
 }
 
+export function buildStudioSyncedFfmpegArgs(rtspUrl, outputPath) {
+  return [
+    '-hide_banner',
+    '-loglevel', 'warning',
+    '-rtsp_transport', 'tcp',
+    '-fflags', '+genpts',
+    '-i', rtspUrl,
+    '-map', '0:v:0?',
+    '-map', '0:a:0?',
+    '-c:v', 'libx264',
+    '-preset', 'veryfast',
+    '-crf', '28',
+    '-pix_fmt', 'yuv420p',
+    '-vf', "scale='min(1280,iw)':-2",
+    '-r', '24',
+    '-g', '48',
+    '-c:a', 'aac',
+    '-b:a', '96k',
+    '-ac', '2',
+    '-ar', '48000',
+    '-f', 'matroska',
+    '-y',
+    outputPath,
+  ];
+}
+
+export function buildStudioAudioOnlyFfmpegArgs(rtspUrl, outputPath) {
+  return [
+    '-hide_banner',
+    '-loglevel', 'warning',
+    '-rtsp_transport', 'tcp',
+    '-fflags', '+genpts',
+    '-i', rtspUrl,
+    '-vn',
+    '-c:a', 'aac',
+    '-b:a', '96k',
+    '-ac', '2',
+    '-ar', '48000',
+    '-f', 'matroska',
+    '-y',
+    outputPath,
+  ];
+}
+
 export function createSignedToken(secret, payloadObj, ttlSec = 60) {
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const body = Buffer.from(JSON.stringify({ ...payloadObj, exp }), 'utf8').toString('base64url');
@@ -589,6 +633,8 @@ export class RecordingManager {
     const meta = buildRecordingDefaults(programasDoc, now, options);
     const id = `rec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const requestedStreamId = normalizeStreamId(options.streamId || 'radiohermon_live');
+    const audioSource = options.audioSource === 'studio' ? 'studio' : 'radio';
+    const studioAudioOnly = Boolean(options.studioAudioOnly);
 
     const record = {
       id,
@@ -618,17 +664,35 @@ export class RecordingManager {
     await this.upsertRecord(record);
 
     const audioFile = path.join(this.tmpDir, `${id}_audio.mka`);
-    const audioProc = spawn('ffmpeg', buildAudioFfmpegArgs(this.audioStreamUrl, audioFile), {
-      stdio: ['pipe', 'ignore', 'pipe'],
-    });
+    let studioMtxPath = '';
+    if (audioSource === 'studio') {
+      studioMtxPath = await this.checkActiveMediamtxPath(requestedStreamId);
+    }
+
+    const useStudioSyncedAv = Boolean(audioSource === 'studio' && studioMtxPath && !studioAudioOnly);
+    const useStudioAudioOnly = Boolean(audioSource === 'studio' && studioMtxPath && studioAudioOnly);
+
+    let audioProc = null;
+    if (useStudioAudioOnly) {
+      const rtspUrl = `${this.mediamtxRtspBase}/${encodeURIComponent(studioMtxPath)}`;
+      audioProc = spawn('ffmpeg', buildStudioAudioOnlyFfmpegArgs(rtspUrl, audioFile), {
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+    } else if (!useStudioSyncedAv) {
+      audioProc = spawn('ffmpeg', buildAudioFfmpegArgs(this.audioStreamUrl, audioFile), {
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+    }
 
     const session = {
       record,
       requestedStreamId,
+      audioSource,
+      studioSyncedAv: useStudioSyncedAv,
       activeVideoPath: '',
       audioFile,
       audioProc,
-      audioConnected: true,
+      audioConnected: Boolean(audioProc || useStudioSyncedAv),
       audioStderr: '',
       videoProc: null,
       videoFiles: [],
@@ -640,33 +704,72 @@ export class RecordingManager {
 
     this.activeSession = session;
 
-    audioProc.stderr.on('data', (chunk) => {
-      session.audioStderr = `${session.audioStderr}${chunk.toString()}`.slice(-1000);
-    });
+    if (audioProc) {
+      audioProc.stderr.on('data', (chunk) => {
+        session.audioStderr = `${session.audioStderr}${chunk.toString()}`.slice(-1000);
+      });
 
-    audioProc.on('close', () => {
-      session.audioConnected = false;
-      if (!session.stopping) {
-        this.emitUpdate();
-      }
-    });
+      audioProc.on('close', () => {
+        session.audioConnected = false;
+        if (!session.stopping) {
+          this.emitUpdate();
+        }
+      });
 
-    audioProc.on('error', (err) => {
-      session.audioConnected = false;
-      session.audioStderr = err.message;
-    });
+      audioProc.on('error', (err) => {
+        session.audioConnected = false;
+        session.audioStderr = err.message;
+      });
+    }
 
-    // Immediately check MediaMTX for an already-live WHIP stream and poll every 2.5s
-    const tryAttachVideo = async () => {
-      if (!this.activeSession || this.activeSession.record.id !== id || session.stopping || session.videoProc) return;
-      const mtxPath = await this.checkActiveMediamtxPath(requestedStreamId);
-      if (mtxPath) {
-        this.spawnVideoCapture(session, mtxPath);
-      }
-    };
+    if (useStudioSyncedAv) {
+      const segPath = path.join(this.tmpDir, `${id}_video_0.mkv`);
+      const rtspUrl = `${this.mediamtxRtspBase}/${encodeURIComponent(studioMtxPath)}`;
+      const proc = spawn('ffmpeg', buildStudioSyncedFfmpegArgs(rtspUrl, segPath), {
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      session.videoProc = proc;
+      session.videoFiles.push(segPath);
+      session.activeVideoPath = studioMtxPath;
+      session.videoConnected = true;
+      session.hasVideo = true;
+      session.record.hasVideo = true;
+      session.record.mode = 'video_audio';
+      session.record.videoStreamId = studioMtxPath;
+      await this.upsertRecord(session.record);
 
-    await tryAttachVideo();
-    this.videoPollTimer = setInterval(tryAttachVideo, 2500);
+      proc.stderr.on('data', (chunk) => {
+        session.videoStderr = `${session.videoStderr}${chunk.toString()}`.slice(-1000);
+      });
+      proc.on('close', () => {
+        if (session.videoProc === proc) {
+          session.videoProc = null;
+          session.videoConnected = false;
+          session.audioConnected = false;
+          this.emitUpdate();
+        }
+      });
+      proc.on('error', () => {
+        if (session.videoProc === proc) {
+          session.videoProc = null;
+          session.videoConnected = false;
+          session.audioConnected = false;
+          this.emitUpdate();
+        }
+      });
+    } else if (!useStudioAudioOnly) {
+      // Standard Cabina / Radio FM mode: immediately check MediaMTX for an already-live WHIP stream and poll every 2.5s
+      const tryAttachVideo = async () => {
+        if (!this.activeSession || this.activeSession.record.id !== id || session.stopping || session.videoProc) return;
+        const mtxPath = await this.checkActiveMediamtxPath(requestedStreamId);
+        if (mtxPath) {
+          this.spawnVideoCapture(session, mtxPath);
+        }
+      };
+
+      await tryAttachVideo();
+      this.videoPollTimer = setInterval(tryAttachVideo, 2500);
+    }
 
     await this.emitUpdate();
     return this.getActiveSummary();
@@ -731,7 +834,20 @@ export class RecordingManager {
         let mimeType = '';
         let finalPath = '';
 
-        if (hasVideo && hasAudio) {
+        if (session.studioSyncedAv && hasVideo) {
+          finalFilename = `${session.record.id}.mp4`;
+          mimeType = 'video/mp4';
+          finalPath = path.join(this.recordingsDir, finalFilename);
+          // Studio synced recording already contains both H.264 video and AAC audio in lockstep
+          await runExec('ffmpeg', [
+            '-hide_banner', '-loglevel', 'warning',
+            '-i', mergedVideoFile,
+            '-c', 'copy',
+            '-movflags', '+faststart',
+            '-y',
+            finalPath,
+          ]);
+        } else if (hasVideo && hasAudio) {
           finalFilename = `${session.record.id}.mp4`;
           mimeType = 'video/mp4';
           finalPath = path.join(this.recordingsDir, finalFilename);

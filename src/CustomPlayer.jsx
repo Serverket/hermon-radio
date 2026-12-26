@@ -1,8 +1,9 @@
 /* eslint-disable react/prop-types */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { PlayIcon, PauseIcon, VolumeIcon, VolumeMuteIcon } from './components/Icons';
+import { PlayIcon, PauseIcon, VolumeIcon, VolumeMuteIcon, MicIcon } from './components/Icons';
 import {
   audioReactiveState,
+  createMediaStreamAnalyser,
   ensureAudioAnalyser,
   sampleAudioTelemetry,
 } from './utils/audioReactiveState';
@@ -10,7 +11,7 @@ import { activePosterThemeState } from './utils/posterTheme';
 
 const VIDEO_URL_RE = /\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i;
 
-const CustomPlayer = ({ darkMode, src }) => {
+const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStream = null }) => {
   const [isVideo, setIsVideo] = useState(() => VIDEO_URL_RE.test(src || ''));
   const [isLoading, setIsLoading] = useState(false);
   const [streamStatus, setStreamStatus] = useState('checking');
@@ -25,8 +26,12 @@ const CustomPlayer = ({ darkMode, src }) => {
 
   const videoRef = useRef(null);
   const audioRef = useRef(null);
+  const studioAudioRef = useRef(null);
+  const wasPlayingBeforeStudioRef = useRef(false);
   const canvasRef = useRef(null);
   const analyserGraphRef = useRef(null);
+  const studioAnalyserRef = useRef(null);
+  const studioAudioActiveRef = useRef(studioAudioActive);
   const statusRef = useRef(streamStatus);
   const playIntentRef = useRef(playIntent);
   const checkTimeoutRef = useRef(null);
@@ -35,7 +40,8 @@ const CustomPlayer = ({ darkMode, src }) => {
   useEffect(() => {
     statusRef.current = streamStatus;
     playIntentRef.current = playIntent;
-  }, [streamStatus, playIntent]);
+    studioAudioActiveRef.current = studioAudioActive;
+  }, [streamStatus, playIntent, studioAudioActive]);
 
   // Lightweight adaptive stream health check that immediately cancels stream body after headers arrive
   const checkStreamHealth = useCallback(async () => {
@@ -123,13 +129,67 @@ const CustomPlayer = ({ darkMode, src }) => {
     setIsLoading(false);
   }, [src]);
 
-  // Sync volume & mute to active media element
+  // Sync volume & mute to active media element (both Radio FM and Studio WebRTC audio)
   useEffect(() => {
     const mediaEl = isVideo ? videoRef.current : audioRef.current;
-    if (!mediaEl) return;
-    mediaEl.volume = volume;
-    mediaEl.muted = muted;
-  }, [volume, muted, isVideo, isLoading]);
+    if (mediaEl) {
+      mediaEl.volume = volume;
+      mediaEl.muted = muted;
+    }
+    if (studioAudioRef.current) {
+      studioAudioRef.current.volume = volume;
+      studioAudioRef.current.muted = muted;
+    }
+  }, [volume, muted, isVideo, isLoading, studioAudioActive]);
+
+  // Seamless real-time handoff between SonicPanel FM stream and live Studio WebRTC audio
+  useEffect(() => {
+    const radioEl = isVideo ? videoRef.current : audioRef.current;
+    const studioEl = studioAudioRef.current;
+
+    if (studioAudioActive) {
+      if (radioEl && !radioEl.paused) {
+        wasPlayingBeforeStudioRef.current = true;
+        radioEl.pause();
+      }
+      if (studioEl) {
+        studioEl.srcObject = studioAudioStream || null;
+        studioEl.volume = volume;
+        studioEl.muted = muted;
+        if (studioAudioStream) {
+          studioEl.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+      }
+      return;
+    }
+
+    // Returning from Studio -> cleanly detach WebRTC audio and resume FM if listener was playing
+    if (studioEl) {
+      studioEl.pause();
+      studioEl.srcObject = null;
+    }
+    if (wasPlayingBeforeStudioRef.current && radioEl) {
+      wasPlayingBeforeStudioRef.current = false;
+      radioEl.play().catch(() => {});
+    }
+  }, [studioAudioActive, studioAudioStream, isVideo, volume, muted]);
+
+  // Drive live spectrogram from the Studio WebRTC MediaStream when replacing radio audio
+  useEffect(() => {
+    if (!studioAudioActive || !studioAudioStream) {
+      studioAnalyserRef.current?.close?.();
+      studioAnalyserRef.current = null;
+      return undefined;
+    }
+    const graph = createMediaStreamAnalyser(studioAudioStream);
+    studioAnalyserRef.current = graph;
+    return () => {
+      graph?.close?.();
+      if (studioAnalyserRef.current === graph) {
+        studioAnalyserRef.current = null;
+      }
+    };
+  }, [studioAudioActive, studioAudioStream]);
 
   // Restore saved playIntent on mount/stream switch
   useEffect(() => {
@@ -180,6 +240,18 @@ const CustomPlayer = ({ darkMode, src }) => {
   };
 
   const togglePlayPause = () => {
+    if (studioAudioActive && studioAudioRef.current) {
+      const studioEl = studioAudioRef.current;
+      if (!studioEl.paused) {
+        studioEl.pause();
+        setIsPlaying(false);
+        wasPlayingBeforeStudioRef.current = false;
+      } else {
+        studioEl.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
+      return;
+    }
+
     const mediaEl = isVideo ? videoRef.current : audioRef.current;
     if (!mediaEl) return;
 
@@ -217,7 +289,8 @@ const CustomPlayer = ({ darkMode, src }) => {
     let cachedKey = '';
 
     const drawFrame = (now) => {
-      sampleAudioTelemetry(analyserGraphRef.current, isPlaying, now / 1000);
+      const activeGraph = studioAudioActiveRef.current ? studioAnalyserRef.current : analyserGraphRef.current;
+      sampleAudioTelemetry(activeGraph, isPlaying, now / 1000);
 
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -294,32 +367,38 @@ const CustomPlayer = ({ darkMode, src }) => {
     };
   }, [isPlaying, darkMode]);
 
-  const statusMeta = {
-    active: {
-      dot: 'bg-emerald-500',
-      text: 'text-emerald-700 dark:text-emerald-300',
-      label: isPlaying ? 'Reproduciendo' : 'Stream Activo',
-    },
-    connecting: {
-      dot: 'bg-amber-500 animate-pulse',
-      text: 'text-amber-700 dark:text-amber-300',
-      label: 'Conectando...',
-    },
-    checking: {
-      dot: 'bg-amber-400 animate-pulse',
-      text: 'text-slate-500 dark:text-slate-400',
-      label: 'Verificando señal...',
-    },
-    error: {
-      dot: 'bg-red-500',
-      text: 'text-red-600 dark:text-red-400',
-      label: 'Reconectando señal',
-    },
-  }[streamStatus] || {
-    dot: 'bg-slate-400',
-    text: 'text-slate-500',
-    label: 'Listo',
-  };
+  const statusMeta = studioAudioActive
+    ? {
+        dot: 'bg-emerald-500 animate-pulse',
+        text: 'text-emerald-700 dark:text-emerald-300',
+        label: 'Audio de Estudio · En Vivo',
+      }
+    : {
+        active: {
+          dot: 'bg-emerald-500',
+          text: 'text-emerald-700 dark:text-emerald-300',
+          label: isPlaying ? 'Reproduciendo' : 'Stream Activo',
+        },
+        connecting: {
+          dot: 'bg-amber-500 animate-pulse',
+          text: 'text-amber-700 dark:text-amber-300',
+          label: 'Conectando...',
+        },
+        checking: {
+          dot: 'bg-amber-400 animate-pulse',
+          text: 'text-slate-500 dark:text-slate-400',
+          label: 'Verificando señal...',
+        },
+        error: {
+          dot: 'bg-red-500',
+          text: 'text-red-600 dark:text-red-400',
+          label: 'Reconectando señal',
+        },
+      }[streamStatus] || {
+        dot: 'bg-slate-400',
+        text: 'text-slate-500',
+        label: 'Listo',
+      };
 
   const volumePercent = muted ? 0 : Math.round(volume * 100);
 
@@ -365,11 +444,13 @@ const CustomPlayer = ({ darkMode, src }) => {
             onCanPlay={() => setStreamStatus('active')}
             onError={handleMediaError}
           />
+          <audio ref={studioAudioRef} autoPlay />
 
           {/* Top Row: Live Status & Real-Time Audio Spectrogram */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${statusMeta.dot}`} />
+              {studioAudioActive && <MicIcon className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />}
               <span className={`text-xs font-bold truncate ${statusMeta.text}`}>
                 {statusMeta.label}
               </span>

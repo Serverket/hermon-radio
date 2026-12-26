@@ -3,6 +3,7 @@ import { isBibleOverlayText, parseScriptureOverlay } from './biblePassage.js';
 export const DEFAULT_VDO_PUSH =
   'https://vdo.ninja/?webcam&quality=1&stereo=1&autostart&device=1&muted&codec=vp9&push=radiohermon_live';
 export const DEFAULT_VDO_VIEW = 'https://vdo.ninja/?view=radiohermon_live&autoplay=1';
+export const STUDIO_STREAM_ID = 'radiohermon_estudio';
 
 export function isVideoOverlayType(type) {
   return type === 'vdoninja' || type === 'youtube';

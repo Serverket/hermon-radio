@@ -387,3 +387,103 @@ test('WHIP/WHEP live broadcasts use /watch/<stream>/ viewer and NEVER leak WHIP 
   assert.equal(state.url.includes(SECRET), false);
   assert.equal(state.url.includes('/whip/'), false);
 });
+
+test('set_audio_source toggles studio audio replacement safely and always resets to radio on pause/stop/switch', () => {
+  const WATCH_URL = 'https://hermon-radio.duckdns.org/watch/radiohermon_live/?muted=1&autoplay=1&playsinline=1';
+  let state = createDefaultOverlayState();
+
+  // Cannot enable studio audio without a live studio stream
+  assert.throws(
+    () => applyOverlayAction(state, 'set_audio_source', { audioSource: 'studio' }, 'studio-pc'),
+    /Activa primero/
+  );
+
+  // Publish live studio stream with studio audio active
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'vdoninja', url: WATCH_URL, audioSource: 'studio', studioAudioOnly: false },
+    'studio-pc'
+  );
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, false);
+
+  // Floating a Bible verse over studio video keeps studio audio running
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'over_video', title: 'bible:Juan 3:16', text: 'Juan 3:16 (RVR1960)\nPorque de tal manera...' },
+    'pc-2'
+  );
+  assert.equal(state.audioSource, 'studio');
+
+  // Toggle back to radio FM in real time
+  state = applyOverlayAction(state, 'set_audio_source', { audioSource: 'radio' }, 'studio-pc');
+  assert.equal(state.audioSource, 'radio');
+
+  // Toggle to studio audio-only mode and round-trip through Postgres hydration
+  state = applyOverlayAction(state, 'set_audio_source', { audioSource: 'studio', studioAudioOnly: true }, 'studio-pc');
+  const hydrated = hydrateOverlayState({
+    ...state,
+    bg_color: state.bgColor,
+    text_color: state.textColor,
+    state_meta: extractStateMeta(state),
+  });
+  assert.equal(hydrated.audioSource, 'studio');
+  assert.equal(hydrated.studioAudioOnly, true);
+
+  // Pausing resets audioSource to radio so listeners never get stuck in silence
+  state = applyOverlayAction(hydrated, 'set_visibility', { visible: false }, 'studio-pc');
+  assert.equal(state.audioSource, 'radio');
+
+  // Stopping resets both audioSource and studioAudioOnly
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'vdoninja', url: WATCH_URL, audioSource: 'studio', studioAudioOnly: true },
+    'studio-pc'
+  );
+  state = applyOverlayAction(state, 'stop_all', {}, 'studio-pc');
+  assert.equal(state.audioSource, 'radio');
+  assert.equal(state.studioAudioOnly, false);
+});
+
+test('Cabina (radiohermon_live) and out-of-cabin Estudio (radiohermon_estudio) coexist cleanly in recentSources and switch with 1 click', () => {
+  const CABIN_URL = 'https://hermon-radio.duckdns.org/watch/radiohermon_live/?muted=1&autoplay=1&playsinline=1';
+  const STUDIO_URL = 'https://hermon-radio.duckdns.org/watch/radiohermon_estudio/?muted=1&autoplay=1&playsinline=1';
+  let state = createDefaultOverlayState();
+
+  // 1. Cabina starts live video on radiohermon_live (FM audio)
+  state = applyOverlayAction(state, 'publish_media', { type: 'vdoninja', url: CABIN_URL, audioSource: 'radio' }, 'cabina-pc');
+  assert.equal(state.url, CABIN_URL);
+  assert.equal(state.audioSource, 'radio');
+  assert.equal(state.recentSources[0].label, 'En Vivo · radiohermon_live');
+  const cabinId = state.recentSources[0].id;
+
+  // 2. Remote operator controls Cabina audio/pause from afar without launching Estudio yet
+  state = applyOverlayAction(state, 'set_audio_source', { audioSource: 'studio' }, 'phone-remote');
+  assert.equal(state.audioSource, 'studio');
+  state = applyOverlayAction(state, 'set_audio_source', { audioSource: 'radio' }, 'phone-remote');
+  assert.equal(state.audioSource, 'radio');
+
+  // 3. Remote operator takes over air on dedicated radiohermon_estudio channel with live studio audio
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'vdoninja', url: STUDIO_URL, audioSource: 'studio', studioAudioOnly: true },
+    'phone-remote'
+  );
+  assert.equal(state.url, STUDIO_URL);
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, true);
+  assert.equal(state.previousSource?.url, CABIN_URL);
+  assert.equal(state.recentSources.length, 2);
+  assert.equal(state.recentSources[0].label, 'En Vivo · radiohermon_estudio');
+  assert.equal(state.recentSources[1].id, cabinId);
+
+  // 4. 1-click return to Cabina restores radiohermon_live AND safely resets audioSource to radio FM!
+  state = applyOverlayAction(state, 'restore_recent', { id: cabinId }, 'phone-remote');
+  assert.equal(state.url, CABIN_URL);
+  assert.equal(state.audioSource, 'radio');
+  assert.equal(state.studioAudioOnly, false);
+});

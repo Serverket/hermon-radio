@@ -57,6 +57,44 @@ export function ensureAudioAnalyser(mediaEl) {
 }
 
 /**
+ * Attaches a lightweight AnalyserNode to a live WebRTC MediaStream (without routing to
+ * AudioContext.destination since the `<audio>` element handles playback & volume).
+ */
+export function createMediaStreamAnalyser(mediaStream) {
+  if (!mediaStream || typeof window === 'undefined') return null;
+  if (typeof mediaStream.getAudioTracks === 'function' && mediaStream.getAudioTracks().length === 0) {
+    return null;
+  }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  try {
+    const ctx = new AudioCtx();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.78;
+    const source = ctx.createMediaStreamSource(mediaStream);
+    source.connect(analyser);
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    return {
+      ctx,
+      analyser,
+      source,
+      dataArray,
+      close() {
+        try { source.disconnect(); } catch { /* ignore */ }
+        ctx.close().catch(() => {});
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Samples the active analyser into audioReactiveState (~30fps caller).
  * Falls back gracefully to gentle organic motion if CORS taints frequency bins.
  */
