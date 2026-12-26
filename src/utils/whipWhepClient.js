@@ -82,11 +82,11 @@ export async function createWhipPublisher({ endpointUrl, stream, onStateChange }
   return {
     pc,
     async replaceTrack(kind, nextTrack) {
-      if (closed) return;
+      if (closed) return false;
       const sender = senders[kind];
-      if (sender) {
-        await sender.replaceTrack(nextTrack || null);
-      }
+      if (!sender) return false;
+      await sender.replaceTrack(nextTrack || null);
+      return true;
     },
     async close() {
       if (closed) return;

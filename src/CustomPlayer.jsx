@@ -34,6 +34,8 @@ const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStr
   const studioAudioActiveRef = useRef(studioAudioActive);
   const statusRef = useRef(streamStatus);
   const playIntentRef = useRef(playIntent);
+  const volumeRef = useRef(volume);
+  const mutedRef = useRef(muted);
   const checkTimeoutRef = useRef(null);
   const retryCount = useRef(0);
 
@@ -129,8 +131,10 @@ const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStr
     setIsLoading(false);
   }, [src]);
 
-  // Sync volume & mute to active media element (both Radio FM and Studio WebRTC audio)
+  // Sync volume & mute to active media element (both Radio FM and Studio WebRTC audio) without re-triggering play/handoff
   useEffect(() => {
+    volumeRef.current = volume;
+    mutedRef.current = muted;
     const mediaEl = isVideo ? videoRef.current : audioRef.current;
     if (mediaEl) {
       mediaEl.volume = volume;
@@ -153,11 +157,17 @@ const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStr
         radioEl.pause();
       }
       if (studioEl) {
-        studioEl.srcObject = studioAudioStream || null;
-        studioEl.volume = volume;
-        studioEl.muted = muted;
+        if (studioEl.srcObject !== (studioAudioStream || null)) {
+          studioEl.srcObject = studioAudioStream || null;
+        }
+        studioEl.volume = volumeRef.current;
+        studioEl.muted = mutedRef.current;
         if (studioAudioStream) {
-          studioEl.play().then(() => setIsPlaying(true)).catch(() => {});
+          studioEl.play().catch(() => {
+            setIsPlaying(false);
+          });
+        } else {
+          setIsPlaying(false);
         }
       }
       return;
@@ -172,7 +182,7 @@ const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStr
       wasPlayingBeforeStudioRef.current = false;
       radioEl.play().catch(() => {});
     }
-  }, [studioAudioActive, studioAudioStream, isVideo, volume, muted]);
+  }, [studioAudioActive, studioAudioStream, isVideo]);
 
   // Drive live spectrogram from the Studio WebRTC MediaStream when replacing radio audio
   useEffect(() => {
@@ -444,7 +454,12 @@ const CustomPlayer = ({ darkMode, src, studioAudioActive = false, studioAudioStr
             onCanPlay={() => setStreamStatus('active')}
             onError={handleMediaError}
           />
-          <audio ref={studioAudioRef} autoPlay />
+          <audio
+            ref={studioAudioRef}
+            autoPlay
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+          />
 
           {/* Top Row: Live Status & Real-Time Audio Spectrogram */}
           <div className="flex items-center justify-between gap-2">

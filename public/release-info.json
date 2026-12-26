@@ -1,5 +1,5 @@
 {
-  "version": "3.6.0",
-  "note": "Add independent Estudio tab for out-of-cabin live broadcasts, real-time web audio replacement, synced studio recordings, and remote cabin control",
-  "date": "2026-12-26T05:39:38.843Z"
+  "version": "3.6.1",
+  "note": "Harden Estudio WebRTC handoff, Solo Audio->Video WHIP upgrade, WHEP retry, dock close guard, and studio recording warmup",
+  "date": "2026-12-26T15:12:59.794Z"
 }

@@ -15,7 +15,7 @@ import {
   VideoOffIcon,
 } from './Icons';
 import { createWhipPublisher } from '../utils/whipWhepClient';
-import { getOverlayDisplayLabel, isSameVdoStream, STUDIO_STREAM_ID } from '../utils/vdoUrl';
+import { getOverlayDisplayLabel, isSameVdoStream, resolveVdoPair, STUDIO_STREAM_ID } from '../utils/vdoUrl';
 
 const VU_SEGMENTS = 16;
 
@@ -85,6 +85,9 @@ export default function StudioBroadcastTab({
   const isRemoteLiveActive = Boolean(isRemoteLiveMedia && liveOverlay?.visible);
   const isRemoteLivePaused = Boolean(isRemoteLiveMedia && !liveOverlay?.visible);
   const remoteLabel = isRemoteLiveMedia ? getOverlayDisplayLabel(liveOverlay) : '';
+  const remoteStreamId = isRemoteLiveMedia
+    ? resolveVdoPair(liveOverlay?.url).streamId || 'radiohermon_live'
+    : 'radiohermon_live';
   const remoteAudioSource = liveOverlay?.audioSource === 'studio' ? 'studio' : 'radio';
 
   const activeAudioSource = isStudioChannelLive ? liveOverlay?.audioSource || 'radio' : preferredAudioSource;
@@ -205,6 +208,32 @@ export default function StudioBroadcastTab({
     teardownStudio();
   }, [teardownStudio]);
 
+  const connectWhipStream = useCallback(
+    async (stream) => {
+      const cleanBase = String(whipPublishBase || '').trim().replace(/\/$/, '');
+      if (!cleanBase || !stream) return;
+      if (publisherRef.current) {
+        await publisherRef.current.close();
+        publisherRef.current = null;
+      }
+      setWhipState('connecting');
+      try {
+        publisherRef.current = await createWhipPublisher({
+          endpointUrl: `${cleanBase}/${encodeURIComponent(STUDIO_STREAM_ID)}/whip`,
+          stream,
+          onStateChange: (st) => {
+            if (st === 'connected') setWhipState('connected');
+            else if (st === 'failed' || st === 'disconnected') setWhipState('disconnected');
+          },
+        });
+      } catch (whipErr) {
+        setWhipState('disconnected');
+        onNotify?.(`Estudio local listo (WHIP pendiente: ${whipErr.message})`, 'error');
+      }
+    },
+    [whipPublishBase, onNotify]
+  );
+
   const startStudio = async ({ audioOnly = false } = {}) => {
     if (studioStarting) return;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -236,24 +265,7 @@ export default function StudioBroadcastTab({
       }
       await refreshDevices();
       startVuMeter(stream);
-
-      const cleanBase = String(whipPublishBase || '').trim().replace(/\/$/, '');
-      if (cleanBase) {
-        setWhipState('connecting');
-        try {
-          publisherRef.current = await createWhipPublisher({
-            endpointUrl: `${cleanBase}/${encodeURIComponent(STUDIO_STREAM_ID)}/whip`,
-            stream,
-            onStateChange: (st) => {
-              if (st === 'connected') setWhipState('connected');
-              else if (st === 'failed' || st === 'disconnected') setWhipState('disconnected');
-            },
-          });
-        } catch (whipErr) {
-          setWhipState('disconnected');
-          onNotify?.(`Estudio local listo (WHIP pendiente: ${whipErr.message})`, 'error');
-        }
-      }
+      await connectWhipStream(stream);
     } catch (err) {
       setStudioError(
         err?.name === 'NotAllowedError'
@@ -315,7 +327,11 @@ export default function StudioBroadcastTab({
       const newTrack = camStream.getVideoTracks()[0];
       if (newTrack) {
         stream.addTrack(newTrack);
-        await publisherRef.current?.replaceTrack('video', newTrack);
+        const replaced = await publisherRef.current?.replaceTrack('video', newTrack);
+        // If studio originally started in Solo Audio (no video sender in SDP), republish WHIP cleanly with video+audio
+        if (!replaced && whipPublishBase) {
+          await connectWhipStream(stream);
+        }
         setCamEnabled(true);
         attachLocalPreview(stream);
         if (isStudioChannelLive) {
@@ -540,7 +556,7 @@ export default function StudioBroadcastTab({
                 disabled={recordingBusy}
                 onClick={() =>
                   onStartRecording?.({
-                    streamId: 'radiohermon_live',
+                    streamId: remoteStreamId,
                     audioSource: remoteAudioSource,
                   })
                 }

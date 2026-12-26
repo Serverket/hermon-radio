@@ -158,6 +158,26 @@ await check('GET /watch/<stream>/reader.js serves MediaMTX WebRTC reader script'
   return `HTTP 200 (${js.length} bytes)`;
 });
 
+// 8. Public WHEP CORS preflight from https://www.radiohermonfm.com works cleanly for native WhepLivePlayer
+await check('OPTIONS /watch/<stream>/whep allows CORS from radiohermonfm.com', async () => {
+  const res = await fetch(`${ORIGIN}/watch/${STREAM_ID}/whep`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://www.radiohermonfm.com',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type',
+    },
+  });
+  if (res.status !== 204 && res.status !== 200) {
+    throw new Error(`Expected HTTP 204/200, got HTTP ${res.status}`);
+  }
+  const acao = res.headers.get('access-control-allow-origin') || '';
+  if (acao !== 'https://www.radiohermonfm.com' && acao !== '*') {
+    throw new Error(`Missing/invalid WHEP ACAO header: "${acao}"`);
+  }
+  return `HTTP ${res.status}, ACAO=${acao}`;
+});
+
 const failed = checks.filter((c) => !c.ok);
 console.log('');
 if (failed.length > 0) {

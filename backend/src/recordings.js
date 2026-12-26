@@ -666,7 +666,12 @@ export class RecordingManager {
     const audioFile = path.join(this.tmpDir, `${id}_audio.mka`);
     let studioMtxPath = '';
     if (audioSource === 'studio') {
-      studioMtxPath = await this.checkActiveMediamtxPath(requestedStreamId);
+      // Allow brief WHIP warmup window (~2.4s) when "Transmitir y Grabar" starts right after publish
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        studioMtxPath = await this.checkActiveMediamtxPath(requestedStreamId);
+        if (studioMtxPath) break;
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 800));
+      }
     }
 
     const useStudioSyncedAv = Boolean(audioSource === 'studio' && studioMtxPath && !studioAudioOnly);

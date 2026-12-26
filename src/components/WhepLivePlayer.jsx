@@ -38,6 +38,10 @@ export default function WhepLivePlayer({
     const connect = async () => {
       if (cancelled) return;
       setStatus('connecting');
+      if (sub) {
+        await sub.close?.();
+        sub = null;
+      }
       try {
         sub = await createWhepSubscriber({
           endpointUrl: whepEndpoint,
@@ -55,15 +59,18 @@ export default function WhepLivePlayer({
           onStateChange: (state) => {
             if (cancelled) return;
             if (state === 'failed' || state === 'disconnected') {
-              retryTimer = setTimeout(connect, 3000);
+              clearTimeout(retryTimer);
+              retryTimer = setTimeout(connect, 2500);
             }
           },
         });
       } catch {
         if (!cancelled) {
-          // Graceful fallback to iframe viewer if WHEP direct negotiation fails
-          setStatus('fallback');
+          // Keep retrying WHEP cleanly (e.g., transient 404 while WHIP is still warming up)
+          // so CustomPlayer receives the live MediaStream as soon as MediaMTX becomes ready.
           onStudioAudioStream?.(null);
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(connect, 2500);
         }
       }
     };
@@ -79,7 +86,7 @@ export default function WhepLivePlayer({
   }, [whepEndpoint, studioAudioOnly, onStudioAudioStream]);
 
   // Solo Audio mode: show sleek audio-live visual card instead of black video box
-  if (studioAudioOnly && audioSource === 'studio') {
+  if (studioAudioOnly) {
     return (
       <div className="w-full h-full min-h-[180px] flex flex-col items-center justify-center gap-2.5 p-6 bg-gradient-to-br from-slate-900 via-slate-950 to-emerald-950/60 text-center">
         <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shadow-lg">
@@ -88,7 +95,9 @@ export default function WhepLivePlayer({
         <div className="space-y-0.5">
           <p className="text-sm font-extrabold text-white">Transmisión en Vivo · Estudio</p>
           <p className="text-xs text-emerald-300/90 font-semibold">
-            Audio en tiempo real activo en el reproductor
+            {audioSource === 'studio'
+              ? 'Audio en tiempo real activo en el reproductor'
+              : 'Escucha el audio de Radio Hermón 95.3 FM en el reproductor'}
           </p>
         </div>
       </div>

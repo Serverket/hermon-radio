@@ -584,14 +584,23 @@ const AdminBroadcastDock = ({
   };
 
   const closeAdminDock = async () => {
-    if (cameraTabOpen && isThisVdoLive) {
+    const isStudioChannelLive = Boolean(
+      liveOverlay?.visible &&
+        liveOverlay?.type === 'vdoninja' &&
+        studioViewUrl &&
+        isSameVdoStream(liveOverlay?.url, studioViewUrl)
+    );
+    if ((cameraTabOpen && isThisVdoLive) || (studioActive && isStudioChannelLive)) {
       const ok = window.confirm(
-        'Tienes la cámara en vivo desde este panel. Si lo cierras se detendrá la transmisión de video. ¿Deseas cerrar y detener la cámara?'
+        studioActive && isStudioChannelLive
+          ? 'Tienes el Estudio en vivo desde este panel. Si lo cierras se detendrá la transmisión y el audio volverá a la radio FM. ¿Deseas cerrar y detener el Estudio?'
+          : 'Tienes la cámara en vivo desde este panel. Si lo cierras se detendrá la transmisión de video. ¿Deseas cerrar y detener la cámara?'
       );
       if (!ok) return;
-      await dispatchOverlayAction('stop_all', {}, 'Cámara cerrada y transmisión detenida');
+      await dispatchOverlayAction('stop_all', {}, 'Panel cerrado y transmisión detenida');
     }
     setCameraTabOpen(false);
+    setStudioActive(false);
     setExternalMode(false);
     if (cameraWindow.current) {
       cameraWindow.current.close();
