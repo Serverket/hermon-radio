@@ -1167,29 +1167,48 @@ function App() {
                   )}
 
                   {liveOverlay.type === 'vdoninja' && (
-                    <div className="relative overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
-                      <WhepLivePlayer
-                        url={liveOverlay.url}
-                        fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
-                        audioSource={liveOverlay.audioSource || 'radio'}
-                        studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
-                        onStudioAudioStream={handleStudioAudioStream}
-                        className="w-full h-full object-contain"
-                      />
-                      {activeVideoCaption && (
-                        <div className="absolute inset-x-2 bottom-2 z-20 pointer-events-none">
-                          <div className="pointer-events-auto">
-                            <ScriptureOverlayCard
-                              text={activeVideoCaption.text}
-                              title={activeVideoCaption.title}
-                              bgColor={activeVideoCaption.bgColor}
-                              textColor={activeVideoCaption.textColor}
-                              variant="video-overlay"
-                            />
+                    liveOverlay.studioAudioOnly && activeVideoCaption ? (
+                      <div className="space-y-2">
+                        <WhepLivePlayer
+                          url={liveOverlay.url}
+                          audioSource={liveOverlay.audioSource || 'radio'}
+                          studioAudioOnly
+                          headlessAudioOnly
+                          onStudioAudioStream={handleStudioAudioStream}
+                        />
+                        <ScriptureOverlayCard
+                          text={activeVideoCaption.text}
+                          title={activeVideoCaption.title}
+                          bgColor={activeVideoCaption.bgColor}
+                          textColor={activeVideoCaption.textColor}
+                          variant="inline"
+                        />
+                      </div>
+                    ) : (
+                      <div className="relative overflow-hidden w-full bg-black rounded-xl shadow-md aspect-video">
+                        <WhepLivePlayer
+                          url={liveOverlay.url}
+                          fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
+                          audioSource={liveOverlay.audioSource || 'radio'}
+                          studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
+                          onStudioAudioStream={handleStudioAudioStream}
+                          className="w-full h-full object-contain"
+                        />
+                        {activeVideoCaption && (
+                          <div className="absolute inset-x-2 bottom-2 z-20 pointer-events-none">
+                            <div className="pointer-events-auto">
+                              <ScriptureOverlayCard
+                                text={activeVideoCaption.text}
+                                title={activeVideoCaption.title}
+                                bgColor={activeVideoCaption.bgColor}
+                                textColor={activeVideoCaption.textColor}
+                                variant="video-overlay"
+                              />
+                            </div>
                           </div>
-                        </div>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )
                   )}
 
                   {liveOverlay.type === 'text' && (
@@ -1294,14 +1313,32 @@ function App() {
               </div>
             )}
 
+            {/* Keep Studio WebRTC audio connected invisibly when a full-card Bible verse temporarily replaces the screen */}
+            {liveOverlay.visible &&
+              liveOverlay.type === 'text' &&
+              liveOverlay.audioSource === 'studio' &&
+              liveOverlay.previousSource?.type === 'vdoninja' &&
+              liveOverlay.previousSource?.url && (
+                <WhepLivePlayer
+                  url={liveOverlay.previousSource.url}
+                  audioSource="studio"
+                  studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
+                  headlessAudioOnly
+                  onStudioAudioStream={handleStudioAudioStream}
+                />
+              )}
+
             {/* Audio Player with Live Spectrogram & Real-Time Studio Audio Replacement */}
             <CustomPlayer
               darkMode={darkToggle}
               src="https://app0102.sonicpanelradio.com/8840/stream"
               studioAudioActive={Boolean(
                 liveOverlay.visible &&
-                  liveOverlay.type === 'vdoninja' &&
-                  liveOverlay.audioSource === 'studio'
+                  liveOverlay.audioSource === 'studio' &&
+                  (liveOverlay.type === 'vdoninja' ||
+                    (liveOverlay.type === 'text' &&
+                      liveOverlay.previousSource?.type === 'vdoninja' &&
+                      liveOverlay.previousSource?.url))
               )}
               studioAudioStream={studioAudioStream}
             />
@@ -1601,29 +1638,50 @@ function App() {
                 )}
 
                 {liveOverlay.type === 'vdoninja' && (
-                  <div className="relative w-full h-full bg-black">
-                    <WhepLivePlayer
-                      url={liveOverlay.url}
-                      fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
-                      audioSource={liveOverlay.audioSource || 'radio'}
-                      studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
-                      onStudioAudioStream={handleStudioAudioStream}
-                      className="w-full h-full object-contain"
-                    />
-                    {activeVideoCaption && (
-                      <div className="absolute inset-x-4 sm:inset-x-10 bottom-6 sm:bottom-10 z-[155] flex justify-center pointer-events-none">
-                        <div className="w-full max-w-3xl pointer-events-auto">
-                          <ScriptureOverlayCard
-                            text={activeVideoCaption.text}
-                            title={activeVideoCaption.title}
-                            bgColor={activeVideoCaption.bgColor}
-                            textColor={activeVideoCaption.textColor}
-                            variant="video-overlay-fullscreen"
-                          />
-                        </div>
+                  liveOverlay.studioAudioOnly && activeVideoCaption ? (
+                    <div className="flex w-full h-full overflow-y-auto px-4 sm:px-6 py-16">
+                      <WhepLivePlayer
+                        url={liveOverlay.url}
+                        audioSource={liveOverlay.audioSource || 'radio'}
+                        studioAudioOnly
+                        headlessAudioOnly
+                        onStudioAudioStream={handleStudioAudioStream}
+                      />
+                      <div className="m-auto min-w-0 w-full max-w-3xl text-center">
+                        <ScriptureOverlayCard
+                          text={activeVideoCaption.text}
+                          title={activeVideoCaption.title}
+                          bgColor={activeVideoCaption.bgColor}
+                          textColor={activeVideoCaption.textColor}
+                          variant="fullscreen"
+                        />
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="relative w-full h-full bg-black">
+                      <WhepLivePlayer
+                        url={liveOverlay.url}
+                        fallbackIframeUrl={vdoNinjaUrl(liveOverlay.url)}
+                        audioSource={liveOverlay.audioSource || 'radio'}
+                        studioAudioOnly={Boolean(liveOverlay.studioAudioOnly)}
+                        onStudioAudioStream={handleStudioAudioStream}
+                        className="w-full h-full object-contain"
+                      />
+                      {activeVideoCaption && (
+                        <div className="absolute inset-x-4 sm:inset-x-10 bottom-6 sm:bottom-10 z-[155] flex justify-center pointer-events-none">
+                          <div className="w-full max-w-3xl pointer-events-auto">
+                            <ScriptureOverlayCard
+                              text={activeVideoCaption.text}
+                              title={activeVideoCaption.title}
+                              bgColor={activeVideoCaption.bgColor}
+                              textColor={activeVideoCaption.textColor}
+                              variant="video-overlay-fullscreen"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
                 )}
 
                 {liveOverlay.type === 'text' && (

@@ -487,3 +487,80 @@ test('Cabina (radiohermon_live) and out-of-cabin Estudio (radiohermon_estudio) c
   assert.equal(state.audioSource, 'radio');
   assert.equal(state.studioAudioOnly, false);
 });
+
+test('Bible verses (over_video AND replace) never interrupt Estudio audio in Video+Audio or Solo Audio modes', () => {
+  const STUDIO_URL = 'https://hermon-radio.duckdns.org/watch/radiohermon_estudio/?muted=1&autoplay=1&playsinline=1';
+  let state = createDefaultOverlayState();
+
+  // Start Solo Audio Estudio with live studio audio
+  state = applyOverlayAction(
+    state,
+    'publish_media',
+    { type: 'vdoninja', url: STUDIO_URL, audioSource: 'studio', studioAudioOnly: true },
+    'phone-remote'
+  );
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, true);
+
+  // 1. Float verse (over_video) -> keeps studio audio + solo audio flag
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'over_video', title: 'bible:Salmos 23:1', text: 'Salmos 23:1 (RVR1960)\nJehová es mi pastor' },
+    'phone-remote'
+  );
+  assert.equal(state.type, 'vdoninja');
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, true);
+  assert.equal(state.caption.visible, true);
+
+  // 2. Replace screen with full-card Bible verse -> MUST preserve studio audio uninterrupted!
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'replace', title: 'bible:Salmos 91:1-2', text: 'Salmos 91:1-2 (RVR1960)\nEl que habita al abrigo del Altísimo...' },
+    'phone-remote'
+  );
+  assert.equal(state.type, 'text');
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, true);
+  assert.equal(state.previousSource?.url, STUDIO_URL);
+  assert.equal(state.previousSource?.audioSource, 'studio');
+
+  // 3. Second consecutive verse + Postgres round-trip -> studio audio still active!
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'replace', title: 'bible:Juan 14:6', text: 'Juan 14:6 (RVR1960)\nYo soy el camino...' },
+    'phone-remote'
+  );
+  const hydrated = hydrateOverlayState({
+    ...state,
+    bg_color: state.bgColor,
+    text_color: state.textColor,
+    state_meta: extractStateMeta(state),
+  });
+  assert.equal(hydrated.type, 'text');
+  assert.equal(hydrated.audioSource, 'studio');
+  assert.equal(hydrated.studioAudioOnly, true);
+
+  // 4. Clearing verse restores Solo Audio Estudio with studio audio STILL active!
+  state = applyOverlayAction(hydrated, 'clear_text', {}, 'phone-remote');
+  assert.equal(state.type, 'vdoninja');
+  assert.equal(state.url, STUDIO_URL);
+  assert.equal(state.audioSource, 'studio');
+  assert.equal(state.studioAudioOnly, true);
+
+  // 5. Returning audio to FM while a replace verse is up persists after clear_text
+  state = applyOverlayAction(
+    state,
+    'publish_text',
+    { displayMode: 'replace', title: 'bible:Romanos 8:28', text: 'Romanos 8:28 (RVR1960)\nY sabemos...' },
+    'phone-remote'
+  );
+  state = applyOverlayAction(state, 'set_audio_source', { audioSource: 'radio' }, 'phone-remote');
+  assert.equal(state.audioSource, 'radio');
+  state = applyOverlayAction(state, 'clear_text', {}, 'phone-remote');
+  assert.equal(state.type, 'vdoninja');
+  assert.equal(state.audioSource, 'radio');
+});

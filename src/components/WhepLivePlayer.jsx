@@ -15,6 +15,7 @@ export default function WhepLivePlayer({
   url,
   audioSource = 'radio',
   studioAudioOnly = false,
+  headlessAudioOnly = false,
   className = 'w-full h-full object-contain',
   onStudioAudioStream,
   fallbackIframeUrl = '',
@@ -84,6 +85,11 @@ export default function WhepLivePlayer({
       onStudioAudioStream?.(null);
     };
   }, [whepEndpoint, studioAudioOnly, onStudioAudioStream]);
+
+  // Headless audio-only keeper (e.g., while a full-card Bible verse is displayed during Studio audio)
+  if (headlessAudioOnly) {
+    return null;
+  }
 
   // Solo Audio mode: show sleek audio-live visual card instead of black video box
   if (studioAudioOnly) {

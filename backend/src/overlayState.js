@@ -235,6 +235,12 @@ export function createSourceSnapshot(input, nowIso = new Date().toISOString()) {
     text: type === 'image' && typeof input.text === 'string' ? input.text : '',
     bgColor: typeof input.bgColor === 'string' && input.bgColor.trim() ? input.bgColor.trim() : '#1f2937',
     textColor: typeof input.textColor === 'string' && input.textColor.trim() ? input.textColor.trim() : '#ffffff',
+    ...(type === 'vdoninja'
+      ? {
+          audioSource: input.audioSource === 'studio' ? 'studio' : 'radio',
+          studioAudioOnly: Boolean(input.studioAudioOnly),
+        }
+      : {}),
     savedAt: typeof input.savedAt === 'string' ? input.savedAt : nowIso,
   };
   snapshot.label = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : deriveSourceLabel(snapshot);
@@ -303,7 +309,12 @@ export function hydrateOverlayState(row) {
         ? row.updated_at
         : base.updated_at;
 
-  const isLiveStudioMedia = Boolean(row.visible && type === 'vdoninja' && url);
+  const previousSource = createSourceSnapshot(meta.previousSource);
+  const isLiveStudioMedia = Boolean(
+    row.visible &&
+      ((type === 'vdoninja' && url) ||
+        (type === 'text' && text.trim() && previousSource?.type === 'vdoninja' && previousSource?.url))
+  );
   const audioSource =
     isLiveStudioMedia && meta.audioSource === 'studio' ? 'studio' : 'radio';
   const studioAudioOnly = Boolean(isLiveStudioMedia && meta.studioAudioOnly);
@@ -325,7 +336,7 @@ export function hydrateOverlayState(row) {
     audioSource,
     studioAudioOnly,
     caption: sanitizeCaption(meta.caption),
-    previousSource: createSourceSnapshot(meta.previousSource),
+    previousSource,
     recentSources: sanitizeRecentSources(meta.recentSources),
   };
 
@@ -341,14 +352,19 @@ export function hydrateOverlayState(row) {
 }
 
 export function extractStateMeta(state) {
-  const isLiveStudio = Boolean(state.visible && state.type === 'vdoninja' && state.url);
+  const prevSnap = createSourceSnapshot(state.previousSource);
+  const isLiveStudio = Boolean(
+    state.visible &&
+      ((state.type === 'vdoninja' && state.url) ||
+        (state.type === 'text' && state.text?.trim() && prevSnap?.type === 'vdoninja' && prevSnap?.url))
+  );
   return {
     revision: Number.isInteger(state.revision) ? state.revision : 0,
     updatedBy: typeof state.updatedBy === 'string' ? state.updatedBy : '',
     audioSource: isLiveStudio && state.audioSource === 'studio' ? 'studio' : 'radio',
     studioAudioOnly: Boolean(isLiveStudio && state.studioAudioOnly),
     caption: sanitizeCaption(state.caption),
-    previousSource: createSourceSnapshot(state.previousSource),
+    previousSource: prevSnap,
     recentSources: sanitizeRecentSources(state.recentSources),
   };
 }
@@ -548,6 +564,14 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
         ? upsertRecentSources(current.recentSources, currentMediaSnap)
         : current.recentSources;
 
+      const keepStudioAudioUnderText = Boolean(
+        visible &&
+          trimmed &&
+          previousSource?.type === 'vdoninja' &&
+          previousSource?.url &&
+          (current.audioSource === 'studio' || previousSource.audioSource === 'studio')
+      );
+
       return finalizeState(
         current,
         {
@@ -559,8 +583,8 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
           text: trimmed ? text : '',
           bgColor,
           textColor,
-          audioSource: 'radio',
-          studioAudioOnly: false,
+          audioSource: keepStudioAudioUnderText ? 'studio' : 'radio',
+          studioAudioOnly: keepStudioAudioUnderText ? Boolean(previousSource.studioAudioOnly) : false,
           caption: { ...DEFAULT_CAPTION },
           previousSource,
           recentSources,
@@ -580,6 +604,10 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       if (current.type === 'text' && current.previousSource) {
         const target = current.previousSource;
         const recentSources = upsertRecentSources(current.recentSources, { ...target, savedAt: nowIso });
+        const restoredAudioSource =
+          target.type === 'vdoninja' && (current.audioSource === 'studio' || target.audioSource === 'studio')
+            ? 'studio'
+            : 'radio';
         return finalizeState(
           current,
           {
@@ -592,6 +620,8 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
             text: target.text,
             bgColor: target.bgColor,
             textColor: target.textColor,
+            audioSource: restoredAudioSource,
+            studioAudioOnly: target.type === 'vdoninja' ? Boolean(target.studioAudioOnly) : false,
             caption: { ...DEFAULT_CAPTION },
             previousSource: null,
             recentSources,
@@ -708,13 +738,21 @@ export function applyOverlayAction(currentState, action, payload = {}, actor = '
       if (!audioSource) {
         throw new Error('Fuente de audio no válida');
       }
-      const isLiveStudio = Boolean(current.visible && current.type === 'vdoninja' && current.url);
+      const isLiveStudio = Boolean(
+        current.visible &&
+          ((current.type === 'vdoninja' && current.url) ||
+            (current.type === 'text' && current.previousSource?.type === 'vdoninja' && current.previousSource?.url))
+      );
       if (audioSource === 'studio' && !isLiveStudio) {
         throw new Error('Activa primero una transmisión de Estudio al aire para reemplazar el audio');
       }
       const studioAudioOnly =
         p.studioAudioOnly !== undefined ? Boolean(p.studioAudioOnly && isLiveStudio) : Boolean(current.studioAudioOnly);
-      return finalizeState(current, { audioSource, studioAudioOnly }, actor, nowIso);
+      const nextPrevious =
+        current.type === 'text' && current.previousSource?.type === 'vdoninja'
+          ? { ...current.previousSource, audioSource, studioAudioOnly }
+          : current.previousSource;
+      return finalizeState(current, { audioSource, studioAudioOnly, previousSource: nextPrevious }, actor, nowIso);
     }
 
     case 'set_position': {

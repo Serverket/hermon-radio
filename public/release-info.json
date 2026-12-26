@@ -1,5 +1,5 @@
 {
-  "version": "3.6.1",
-  "note": "Harden Estudio WebRTC handoff, Solo Audio->Video WHIP upgrade, WHEP retry, dock close guard, and studio recording warmup",
-  "date": "2026-12-26T15:12:59.794Z"
+  "version": "3.6.2",
+  "note": "Keep Estudio live audio uninterrupted and render clean full-card Bible verses in Video+Audio and Solo Audio modes",
+  "date": "2026-12-26T17:03:48.002Z"
 }

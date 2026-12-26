@@ -1,9 +1,13 @@
 {
   "current": {
-    "version": "3.6.1",
-    "note": "Harden Estudio WebRTC handoff, Solo Audio->Video WHIP upgrade, WHEP retry, dock close guard, and studio recording warmup"
+    "version": "3.6.2",
+    "note": "Keep Estudio live audio uninterrupted and render clean full-card Bible verses in Video+Audio and Solo Audio modes"
   },
   "history": [
+    {
+      "version": "3.6.1",
+      "note": "Harden Estudio WebRTC handoff, Solo Audio->Video WHIP upgrade, WHEP retry, dock close guard, and studio recording warmup"
+    },
     {
       "version": "3.6.0",
       "note": "Add independent Estudio tab for out-of-cabin live broadcasts, real-time web audio replacement, synced studio recordings, and remote cabin control"

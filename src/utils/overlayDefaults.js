@@ -38,6 +38,12 @@ export function normalizeOverlayState(raw) {
   const rawCaption = src.caption && typeof src.caption === 'object' ? src.caption : DEFAULT_CAPTION;
   const captionText = typeof rawCaption.text === 'string' ? rawCaption.text : '';
 
+  const prevSource = src.previousSource && typeof src.previousSource === 'object' ? src.previousSource : null;
+  const supportsStudioAudio = Boolean(
+    Boolean(src.visible) &&
+      (type === 'vdoninja' || (type === 'text' && prevSource?.type === 'vdoninja' && prevSource?.url))
+  );
+
   return {
     ...DEFAULT_OVERLAY,
     ...src,
@@ -52,8 +58,8 @@ export function normalizeOverlayState(raw) {
     fit: src.fit === 'cover' ? 'cover' : 'contain',
     revision: Number.isInteger(src.revision) ? src.revision : 0,
     updatedBy: typeof src.updatedBy === 'string' ? src.updatedBy : '',
-    audioSource: src.audioSource === 'studio' && Boolean(src.visible) && type === 'vdoninja' ? 'studio' : 'radio',
-    studioAudioOnly: Boolean(src.studioAudioOnly && Boolean(src.visible) && type === 'vdoninja'),
+    audioSource: src.audioSource === 'studio' && supportsStudioAudio ? 'studio' : 'radio',
+    studioAudioOnly: Boolean(src.studioAudioOnly && supportsStudioAudio),
     caption: {
       visible: Boolean(rawCaption.visible && captionText.trim()),
       text: captionText,
@@ -61,7 +67,7 @@ export function normalizeOverlayState(raw) {
       bgColor: typeof rawCaption.bgColor === 'string' && rawCaption.bgColor ? rawCaption.bgColor : DEFAULT_CAPTION.bgColor,
       textColor: typeof rawCaption.textColor === 'string' && rawCaption.textColor ? rawCaption.textColor : DEFAULT_CAPTION.textColor,
     },
-    previousSource: src.previousSource && typeof src.previousSource === 'object' ? src.previousSource : null,
+    previousSource: prevSource,
     recentSources: Array.isArray(src.recentSources) ? src.recentSources : [],
   };
 }
